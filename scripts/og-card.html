@@ -1,0 +1,33 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<!-- 社交分享卡片（web/assets/og.png）的源文件，不会被网站直接提供。
+     改了站名或文案后重新生成：用任意 Chromium 以 1200×630 的窗口打开本文件并截图，覆盖 web/assets/og.png，再重启服务。
+     例：chrome --headless --window-size=1200,630 --screenshot=web/assets/og.png scripts/og-card.html
+     配色取自默认的"暖橙"（tokens.css 里的 --hero-* 和 --sb-mark-*）；数字取自检测引擎（检测项、维度、协议、掺水手法），引擎有变化时一起改。 -->
+<style>
+*{box-sizing:border-box;margin:0}
+body{width:1200px;height:630px;overflow:hidden;font-family:system-ui,"Noto Sans CJK SC","Noto Sans SC",sans-serif;color:#f7f2ea;
+background:radial-gradient(820px 460px at 96% -8%,rgba(207,93,44,.42),transparent 64%),radial-gradient(640px 420px at -8% 108%,rgba(240,144,94,.14),transparent 62%),#191714}
+.grid{position:absolute;top:0;right:0;bottom:0;left:0;background-image:linear-gradient(rgba(255,240,220,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(255,240,220,.05) 1px,transparent 1px);background-size:48px 48px;-webkit-mask-image:radial-gradient(ellipse at 72% 0%,#000,transparent 80%)}
+.in{position:relative;padding:60px 76px 56px;height:100%;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center}
+.brand svg{width:62px;height:62px;border-radius:17px;box-shadow:0 10px 30px rgba(207,93,44,.45)}
+.name{margin-left:18px;font-family:"Noto Serif CJK SC","Noto Serif SC",serif;font-size:38px;font-weight:700;letter-spacing:.06em}
+.tag{margin-left:20px;font-size:20px;font-weight:500;letter-spacing:.06em;color:#c4bcae;border:1px solid #3a342e;border-radius:999px;padding:5px 16px}
+h1{margin-top:46px;font-family:"Noto Serif CJK SC","Noto Serif SC",serif;font-size:82px;line-height:1.2;font-weight:700;letter-spacing:.01em}
+h1 em{font-style:normal;color:#f0905e}
+h1 span{color:#e9e1d4}
+.note{margin-top:20px;font-size:24px;color:#c4bcae;letter-spacing:.03em}
+.note i{font-style:normal;color:#6f685e;margin:0 12px}
+.stats{margin-top:auto;display:flex}
+.stats div{flex:1;margin-left:14px;padding:14px 10px;text-align:center;border:1px solid #342f29;border-radius:14px;background:rgba(255,255,255,.035)}
+.stats div:first-child{margin-left:0}
+.stats b{display:block;font-family:"Noto Serif CJK SC","Noto Serif SC",serif;font-size:40px;font-weight:700;line-height:1.15}
+.stats small{font-size:19px;color:#9a9285}
+</style>
+<div class="grid"></div>
+<div class="in">
+  <div class="brand"><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#cf5d2c"/><g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round"><circle cx="14" cy="14" r="7.4" stroke-width="2.3"/><path d="M19.6 19.6l4.8 4.8" stroke-width="2.8"/></g><path fill="#fff" d="M14 9.6c.5 2.4 1.9 3.9 4.4 4.4-2.5.5-3.9 1.9-4.4 4.4-.5-2.5-1.9-3.9-4.4-4.4 2.5-.5 3.9-2 4.4-4.4z"/><circle fill="#fff" cx="24.3" cy="7.7" r="1.6"/></svg><span class="name">星辰模型检测</span><span class="tag">中转站检测 · 中转站掺水检测</span></div>
+  <h1>多维模型检测 准确率 <em>99%</em><br><span>让中转站掺水 sm</span></h1>
+  <p class="note">每个结论都附带证据<i>/</i>接口地址只有检测者自己看得到<i>/</i>报告可分享、可验真</p>
+  <div class="stats"><div><b>60</b><small>项检测</small></div><div><b>9</b><small>大维度</small></div><div><b>4</b><small>种协议</small></div><div><b>23</b><small>种掺水手法</small></div></div>
+</div></html>

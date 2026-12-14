@@ -1,0 +1,10 @@
+.git
+.gitignore
+.github
+data
+deploy/relay-lens.env
+node_modules
+*.log
+test
+docs
+.DS_Store

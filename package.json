@@ -1,0 +1,64 @@
+{
+  "name": "relaylens",
+  "version": "0.3.0",
+  "description": "RelayLens（星辰模型检测）：LLM API 中转站检测站。九维度 60 项检测，模型真实性、计费与注入、图片与动图识别、参数透传、流式、稳定性、安全，零依赖 Node.js 实现。",
+  "license": "MIT",
+  "type": "module",
+  "private": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "relaylens": "server/main.mjs"
+  },
+  "files": [
+    "server",
+    "web",
+    "mock",
+    "scripts",
+    "deploy",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "README.md"
+  ],
+  "scripts": {
+    "start": "node server/main.mjs",
+    "test": "node --test --test-reporter=spec \"test/*.test.mjs\"",
+    "test:unit": "node --test --test-reporter=spec test/unit.test.mjs",
+    "matrix": "node scripts/persona-matrix.mjs",
+    "soak": "node scripts/soak.mjs",
+    "mock": "node mock/mock-relay.mjs",
+    "audit": "node scripts/audit-cli.mjs",
+    "service": "bash deploy/service.sh"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vexisrwa-a11y/relaylens.git"
+  },
+  "homepage": "https://www.bctm.cc",
+  "bugs": {
+    "url": "https://github.com/vexisrwa-a11y/relaylens/issues"
+  },
+  "keywords": [
+    "llm",
+    "gateway",
+    "audit",
+    "relay",
+    "api-proxy",
+    "model-verification",
+    "model-fingerprint",
+    "jailbreak-detection",
+    "cli",
+    "nodejs",
+    "zero-dependency",
+    "self-hosted",
+    "中文",
+    "模型检测",
+    "中转站检测"
+  ],
+  "os": [
+    "linux",
+    "darwin",
+    "win32"
+  ]
+}

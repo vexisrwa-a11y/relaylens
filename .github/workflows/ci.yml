@@ -1,0 +1,48 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: ['22', '24']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      # 零依赖：这一步只是确认真的不需要装任何东西
+      - name: 确认没有依赖
+        shell: bash
+        run: node -e "const p=require('./package.json'); if (p.dependencies && Object.keys(p.dependencies).length) { console.error('零依赖约束被破坏'); process.exit(1) }"
+
+      - name: 冒烟（启动 + 健康检查）
+        shell: bash
+        run: |
+          node server/main.mjs &
+          PID=$!
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3210/healthz; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3210/healthz | tee /tmp/health.json
+          node -e "const h=require('/tmp/health.json'); if(!h.ok) process.exit(1)"
+          kill $PID
+
+      - name: 全量测试
+        shell: bash
+        run: npm test

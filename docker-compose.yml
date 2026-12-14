@@ -1,0 +1,41 @@
+services:
+  relaylens:
+    build: .
+    image: relaylens:0.3.0
+    container_name: relaylens
+    restart: unless-stopped
+    # 只绑回环：对外由 nginx / Caddy 反代并负责 TLS
+    ports:
+      - "127.0.0.1:3210:3210"
+    environment:
+      # 容器内必须监听 0.0.0.0，否则宿主映射不进来
+      HOST: 0.0.0.0
+      PORT: "3210"
+      SITE_NAME: "星辰模型检测"
+      # 反代后面才设 1；直接用 Cloudflare 回源时填 cloudflare
+      TRUST_PROXY: "0"
+      MAX_RUNNING: "3"
+      MAX_QUEUED: "12"
+      PER_IP_ACTIVE: "2"
+      JOBS_PER_HOUR: "10"
+      REPORT_TTL_DAYS: "30"
+      MAX_REPORTS: "1500"
+      PUBLIC_FEED: "1"
+      OFFICIAL_STATUS: "1"
+      # 公开部署必须保持 0，否则访客能借检测站探你的内网
+      ALLOW_PRIVATE: "0"
+      DEMO: "0"
+      RELAYLENS_DATA: /app/data
+    volumes:
+      # 报告、索引、admin.key、seal.key 都在这里，必须持久化
+      - ./data:/app/data
+    # 检测站自己不执行外部代码，但加上这几条能进一步收窄
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

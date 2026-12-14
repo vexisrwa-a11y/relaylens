@@ -1,0 +1,204 @@
+/* 各个页面：通用的页面容器与标题、绘图对比页、专题页、404，以及全站的响应式规则。榜单相关的页面在 board.css。 */
+.page { max-width: 1240px; margin: 0 auto; padding: 28px 32px 56px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-height: 60vh; align-content: start; }
+.page:focus { outline: none; }
+.page:empty { display: none; }
+:root:not(.not-home) #view.page { max-width: none; min-height: 0; padding: 0; }
+.page > .card, .docs { width: 100%; margin-left: auto; margin-right: auto; }
+.page > .card, .docs, .job-list, .report { max-width: 1120px; }
+.pg-head { max-width: 1120px; width: 100%; margin: 0 auto; padding: 6px 2px 4px; }
+.pg-head .h1 { font-size: 34px; }
+.pg-lead { margin: 10px 0 0; max-width: 46em; font-size: 15px; color: var(--ink-2); }
+.card.empty { justify-items: center; text-align: center; padding: 48px 24px; }
+.card.empty .lp-cta { justify-content: center; margin-top: 8px; }
+
+/* —— 绘图对比页 —— */
+.draw-grid { max-width: 1120px; width: 100%; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 460px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.console-card { padding: 22px; }
+.draw-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; justify-items: start; }
+.draw-side > #draw-sample { width: 100%; }
+.pg-notes { max-width: 1120px; width: 100%; margin: 0 auto; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+
+/* —— 专题页 —— */
+.doc-hero { max-width: 900px; margin: 0 auto; padding: 44px 32px 0; }
+.crumbs { margin: 0 0 14px; font-size: 13px; color: var(--ink-2); }
+.crumbs a { color: var(--ink-2); text-decoration: none; }
+.crumbs a:hover { color: var(--accent-ink); text-decoration: underline; }
+.doc-hero h1 { margin: 0; font-family: var(--serif); font-size: 42px; font-weight: 600; line-height: 1.22; letter-spacing: 0.005em; }
+.doc-hero h1 em { font-style: normal; font-family: var(--mono); letter-spacing: -0.02em; }
+.doc-lead { margin: 16px 0 0; max-width: 44em; font-size: 16px; line-height: 1.85; color: var(--ink-2); }
+.doc-hero .lp-cta { margin-top: 22px; }
+.doc-body { max-width: 900px; margin: 0 auto; padding: 36px 32px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; font-size: 16px; line-height: 1.85; }
+.doc-body > h2 { margin: 26px 0 0; padding-top: 26px; border-top: 1px solid var(--grid); font-family: var(--serif); font-size: 26px; font-weight: 600; line-height: 1.3; }
+.doc-body > h2:first-child { margin-top: 0; }
+.doc-body > h3 { margin: 12px 0 0; font-size: 18px; }
+.doc-body p, .doc-body ul, .doc-body ol { margin: 0; }
+.doc-body li + li { margin-top: 6px; }
+.doc-body .card { font-size: 15px; }
+.doc-next { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 12px; }
+.doc-next a { display: block; padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-sm); text-decoration: none; color: var(--ink); transition: border-color 0.15s ease; }
+.doc-next a:hover { border-color: var(--accent-line); }
+.doc-next strong { display: block; font-size: 15.5px; }
+.doc-next span { display: block; margin-top: 4px; font-size: 14px; line-height: 1.6; color: var(--ink-2); }
+.doc-cta { margin-top: 20px; padding: 32px 24px; border: 1px solid var(--hero-line); border-radius: var(--r-lg); text-align: center; color: var(--hero-ink);
+  background-color: var(--hero-bg); background-image: linear-gradient(var(--hero-grid) 1px, transparent 1px), linear-gradient(90deg, var(--hero-grid) 1px, transparent 1px); background-size: 32px 32px; }
+.doc-cta p { margin: 0 0 16px; font-family: var(--serif); font-size: 21px; font-weight: 600; }
+
+/* —— 404 —— */
+.nf { max-width: 900px; margin: 0 auto; padding: 72px 32px 60px; text-align: center; }
+.nf-code { margin: 0; font-family: var(--mono); font-size: 96px; font-weight: 600; line-height: 1; letter-spacing: -0.04em; color: var(--ink); }
+.nf h1 { margin: 14px 0 0; font-family: var(--serif); font-size: 31px; font-weight: 600; }
+.nf-lead { margin: 12px auto 0; max-width: 34em; font-size: 16px; color: var(--ink-2); }
+.nf .lp-cta { justify-content: center; }
+.nf .doc-next { margin-top: 44px; text-align: left; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* 首页检测台里的常用模型：够宽时七张排成一行（base.css 的默认排法）；中等宽度一行放不下，
+   就排成整齐的四列，而不是让最后一张单独掉到第二行。侧边栏手动收成图标栏后内容区更宽，1200px 起就能排成一行。 */
+@media (min-width: 864px) and (max-width: 1365px) {
+  .console .chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; }
+  .console .chips::after { display: none; }
+  .console .chip-btn { min-width: 0; margin: 0; }
+}
+@media (min-width: 1200px) and (max-width: 1365px) {
+  .sb-mini .console .chips { display: flex; gap: 0; margin: -3px; }
+  .sb-mini .console .chips::after { display: block; }
+  .sb-mini .console .chip-btn { min-width: 100px; margin: 3px; }
+}
+/* 窄栏里的表单（绘图对比页左侧）：常用模型排成整齐的两列 */
+@media (min-width: 721px) {
+  .console-card .chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+  .console-card .chips::after { display: none; }
+  .console-card .chip-btn { min-width: 0; margin: 0; }
+}
+
+/* —— 宽屏：检测台里的表单排成多栏 —— */
+@media (min-width: 900px) {
+  .console .form-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .console .form-row.three { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .console .form-foot { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 24px; }
+  .console .form-actions { grid-template-columns: auto auto; }
+  .console .form-actions .btn.primary { min-width: 190px; }
+}
+/* 首屏左右并排时检测台比较窄：预估消耗和说明在上，按钮另起一行（主按钮占满剩下的宽度） */
+@media (min-width: 1366px) {
+  .hero > .console .form-foot { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .hero > .console .form-actions { grid-template-columns: auto minmax(0, 1fr); }
+}
+@media (min-width: 1200px) and (max-width: 1365px) {
+  .sb-mini .hero > .console .form-foot { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .sb-mini .hero > .console .form-actions { grid-template-columns: auto minmax(0, 1fr); }
+}
+
+/* —— 响应式 —— */
+/* 首屏：够宽时标题卡片和检测台左右并排（侧边栏收成图标栏时更早并排）；否则上下排，标题卡片里分左右两块 */
+@media (min-width: 1366px) {
+  .hero { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr); }
+}
+@media (min-width: 1200px) and (max-width: 1365px) {
+  .sb-mini .hero { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr); }
+  .sb-mini .hero .hero-card { grid-template-columns: minmax(0, 1fr); }
+  .sb-mini .hero .hero-box { display: block; }
+}
+@media (min-width: 721px) and (max-width: 1365px) {
+  .hero-card { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); column-gap: 32px; row-gap: 18px; padding: 28px 28px 22px; }
+  .hero-note { grid-column: 1 / -1; }
+  .hero-box { display: none; }
+  .hero h1 { font-size: 40px; }
+}
+@media (max-width: 1180px) {
+  .lp-grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lp-grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pg-notes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lp-split { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .lp-faq { grid-template-columns: minmax(0, 1fr); max-width: 880px; }
+  .draw-grid { grid-template-columns: minmax(0, 1fr); }
+  .console-card { max-width: 680px; width: 100%; justify-self: center; }
+}
+@media (max-width: 1099px) {
+  .hero { padding: 24px 24px 0; }
+  .page { padding: 24px 24px 48px; }
+  .lp-sec { padding: 52px 24px 0; }
+  .lp-sec.alt { width: calc(100% - 48px); margin: 52px auto 0; padding: 32px 28px; }
+  .lp-cta-band { width: calc(100% - 48px); margin: 52px auto 32px; }
+  .doc-hero { padding: 36px 24px 0; }
+  .doc-body { padding: 32px 24px 44px; }
+}
+@media (min-width: 721px) and (max-width: 900px) {
+  .hero-card { grid-template-columns: minmax(0, 1fr); }
+  .hero h1 { font-size: 38px; }
+}
+@media (max-width: 720px) {
+  /* 手机上标题卡片只留标题、简介和六个要点，表单紧跟在后面 */
+  .hero { padding: 16px 12px 0; gap: 12px; }
+  .hero-card { gap: 16px; padding: 22px 18px 18px; }
+  .hero-kicker { margin-bottom: 14px; font-size: 11.5px; letter-spacing: 0.02em; }
+  .hero-kicker::after { display: none; }
+  .hero h1 { font-size: 33px; line-height: 1.2; }
+  .hero-lead { margin-top: 12px; font-size: 14px; line-height: 1.75; }
+  .hero-stats, .hero-box { display: none; }
+  .hero-feats li { padding: 8px 10px; font-size: 13px; }
+  .hero-feats b { margin-right: 8px; }
+  .console { padding: 14px 14px 16px; }
+  .console-head { margin-bottom: 16px; padding-bottom: 12px; }
+  .console-link { display: none; }
+  .tabs { display: flex; width: 100%; }
+  .tab { padding: 8px 6px; font-size: 14px; }
+  .tab .ico { margin-right: 5px; }
+  .tab .badge { margin-left: 5px; padding: 0 5px; }
+  .form { gap: 16px; }
+  /* 常用模型在手机上排成一行，横向滑动 */
+  .chips { flex-wrap: nowrap; overflow-x: auto; margin: -8px -14px 0; padding: 8px 14px 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chips::after { flex: 0 0 6px; }
+  .chip-btn { flex: 0 0 auto; margin: 0 8px 0 0; }
+  .plan > span { padding: 10px 6px 10px 10px; }
+  .plan strong { font-size: 13.5px; }
+  .plan small { font-size: 11px; }
+  .adv > summary span { display: none; }
+  .page { padding: 18px 14px 40px; }
+  .pg-head .h1 { font-size: 28px; }
+  .lp-sec { padding: 44px 16px 0; }
+  .lp-sec.alt { width: calc(100% - 24px); margin: 44px auto 0; padding: 24px 16px; }
+  .sec-head { margin-bottom: 20px; }
+  .sec-head h2, .lp-split h2 { font-size: 25px; }
+  .lp-cta-band { width: calc(100% - 24px); margin: 44px auto 24px; padding: 38px 18px; }
+  .lp-cta-band h2 { font-size: 26px; }
+  .lp-grid3, .lp-grid2, .lp-steps, .doc-next, .pg-notes, .nf .doc-next { grid-template-columns: minmax(0, 1fr); }
+  /* 八种掺水手法在手机上横向滑动，一屏露出一张多一点，提示后面还有 */
+  .lp-grid4 { display: flex; gap: 0; overflow-x: auto; margin: 0 -16px; padding: 4px 16px 12px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .lp-grid4::-webkit-scrollbar { display: none; }
+  .lp-grid4 > .feat { flex: 0 0 78%; margin-right: 12px; }
+  .lp-grid4 > .feat:last-child { margin-right: 0; }
+  .pv-score { margin-right: 14px; }
+  .pv-score strong { font-size: 44px; }
+  .console-card { padding: 16px; }
+  .console-card .chips { margin: -8px -16px 0; padding: 8px 16px 2px; }
+  .filepick { padding: 14px; }
+  .filepick-text { margin-right: 0; }
+  .filepick .btn { flex: 0 0 100%; margin-top: 12px; }
+  .doc-hero { padding: 26px 16px 0; }
+  .doc-hero h1 { font-size: 30px; }
+  .doc-lead { font-size: 15.5px; }
+  .doc-body { padding: 26px 16px 36px; font-size: 15.5px; }
+  .doc-body > h2 { font-size: 22px; }
+  .nf { padding: 48px 16px 40px; }
+  .nf-code { font-size: 80px; }
+  /* 手机上输入框的字号不能小于 16px，否则 iOS 会在聚焦时放大整个页面 */
+  input[type="text"], input[type="password"], select { font-size: 16px; min-height: 48px; }
+  .input-row .btn { min-height: 48px; }
+  .btn.big { min-height: 52px; padding: 12px 20px; }
+}
+@media (max-width: 420px) {
+  .tab .ico { display: none; }
+}
+@media (max-width: 360px) {
+  .hero h1 { font-size: 29px; }
+  .hero-feats { grid-template-columns: minmax(0, 1fr); }
+  .tab { font-size: 13.5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .feat, .doc-next a { transition: none; }
+}
+@media print {
+  .hero, .lp-more, .doc-hero { display: none !important; }
+  .page { padding: 0; max-width: none; }
+}
