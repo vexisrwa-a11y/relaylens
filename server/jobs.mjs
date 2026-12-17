@@ -22,7 +22,8 @@ function replaceDeep(v, from, to) {
   return v;
 }
 
-function text(v, name, min, max) {
+/** 校验一段短文本：必填、长度范围、不允许控制字符（换行也不行）。 */
+export function text(v, name, min, max) {
   if (typeof v !== 'string') throw new Problem(400, `${name}不能为空`);
   const s = v.trim();
   if (s.length < min) throw new Problem(400, `${name}不能为空`);
@@ -31,7 +32,8 @@ function text(v, name, min, max) {
   return s;
 }
 
-function endpoint(v, name, allowPrivate) {
+/** 校验接口地址：语法合法 + 内网防护（allowPrivate 由站点配置决定）。 */
+export function endpoint(v, name, allowPrivate) {
   const raw = text(v, name, 4, 300);
   try {
     const info = analyzeBaseUrl(raw);
@@ -42,13 +44,15 @@ function endpoint(v, name, allowPrivate) {
   }
 }
 
-const apiKey = (v, name) => {
+/** 校验上游密钥：非空、不含空白。错误信息里不会带出密钥本身。 */
+export const apiKey = (v, name) => {
   const s = text(v, name, 1, 512);
   if (/\s/.test(s)) throw new Problem(400, `${name}里不应该有空格或换行`);
   return s;
 };
 
-const modelName = (v, name) => {
+/** 校验模型名。 */
+export const modelName = (v, name) => {
   const s = text(v, name, 1, 128);
   if (!/^[\w.\-:/@\[\] ]+$/.test(s)) throw new Problem(400, `${name}里有不支持的字符`);
   return s;
@@ -69,7 +73,13 @@ export function parseJobInput(body, { allowPrivate, demoPersonas }) {
     groups = [...new Set(body.groups.map(String))];
     if (groups.some((g) => !DIMENSION_BY_ID[g])) throw new Problem(400, '检测维度里有未知的项');
   }
-  const out = { suite, groups, only, publish: body.publish === true && suite !== 'draw', demo: null };
+  const out = { suite, groups, only, publish: body.publish === true && suite !== 'draw', demo: null, api: body.api === true };
+  // 单请求超时（秒）：公共 API 的 timeout 字段；10–600，不给就沿用引擎默认的 180 秒
+  if (body.timeoutSec != null) {
+    const n = Number(body.timeoutSec);
+    if (!Number.isInteger(n) || n < 10 || n > 600) throw new Problem(400, 'timeout 应在 10～600 秒之间');
+    out.timeoutSec = n;
+  }
   if (body.demo != null) {
     const persona = String(body.demo);
     if (!demoPersonas?.[persona]) throw new Problem(400, '没有这个演示角色');
@@ -134,11 +144,14 @@ export class JobManager {
       id: randomBytes(12).toString('hex'),
       ownerHash: hashToken(token),
       ip,
+      // 来源：'api' = 公共检测 API 提交（只给调用方查询，不进全站报告）；网页端是 'web'
+      source: input.api ? 'api' : 'web',
       input,
       status: 'queued',
       createdAt: Date.now(),
       startedAt: null,
       finishedAt: null,
+      expiresAt: null,
       stage: 'queued',
       stageText: '排队中',
       protocol: null,
@@ -169,7 +182,7 @@ export class JobManager {
           this.running--;
           job.finishedAt = Date.now();
           // 密钥用完即弃
-          job.input = { suite: job.input.suite, model: job.input.model, demo: job.input.demo, publish: job.input.publish };
+          job.input = { suite: job.input.suite, model: job.input.model, demo: job.input.demo, publish: job.input.publish, api: Boolean(job.input.api), timeoutSec: job.input.timeoutSec };
           this.pump();
         });
     }
@@ -202,6 +215,7 @@ export class JobManager {
     job.startedAt = Date.now();
     const input = job.input;
     const cfg = { id: job.id, suite: input.suite, groups: input.groups, only: input.only, model: input.model, protocol: input.protocol, signal: job.controller.signal, allowPrivate: this.config.allowPrivate, concurrency: 4 };
+    if (input.timeoutSec) cfg.timeoutSec = input.timeoutSec;
     if (input.demo) {
       const mock = await this.mock();
       Object.assign(cfg, { baseUrl: mock.url(input.demo), apiKey: 'mock-key', allowPrivate: true, oracle: true, concurrency: 6, control: { baseUrl: mock.url('honest'), apiKey: 'mock-key' } });
@@ -231,8 +245,10 @@ export class JobManager {
     report.seal = sealReport(report, this.sealKey);
     // 公开与否由检测者在表单上决定（只测了部分维度的、没跑完的即使勾了也不公开）。公开列表里没有接口地址
     const isPublic = Boolean(input.publish) && this.config.publicFeed !== false && !publishBlock(report);
-    await this.store.save(report, { ownerHash: job.ownerHash, isPublic });
+    // 公共 API 的检测：强制公开为 false、记 source='api'、固定保留 30 天；重启后公共 API 靠 meta.source 认出它们
+    const saved = await this.store.save(report, job.source === 'api' ? { ownerHash: job.ownerHash, isPublic: false, source: 'api', ttlDays: 30 } : { ownerHash: job.ownerHash, isPublic });
     job.reportId = report.id;
+    job.expiresAt = Date.parse(saved?.expiresAt) || null;
     job.status = report.status === 'done' ? 'done' : 'failed';
     if (report.status !== 'done') job.error = report.failure?.reason ?? '检测未能进行';
   }

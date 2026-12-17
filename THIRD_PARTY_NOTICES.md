@@ -17,11 +17,12 @@ Ordered-block + nuisance-Hellinger 归因算法，是下列项目的 JavaScript 
 
 ## 2. 数字指纹基线库（`server/data/fingerprint-bank.json`）
 
-75 个模型的数字分布基线，由 `scripts/build-fingerprint-bank.mjs` 从 chanshui 的
-`internal/fingerprint/bank.generated.json` 裁剪而来；该文件转换自
-[Ikaleio/lm-detector](https://github.com/Ikaleio/lm-detector)（MIT，Copyright (c) 2026 xqy2006）
-commit `70159b7536a2ceb55c478c8c9472da81d3627e59` 的 `data/unified_bank.json`，数据源出 ModelTrace 的采集。
-文件内的 `provenance` 字段记录了来源提交与校验和。
+83 个模型的数字分布基线，由 `scripts/build-fingerprint-bank.mjs` 从 chanshui 的
+`internal/fingerprint/bank.generated.json` 裁剪而来；上游为
+[Ikaleio/dubias](https://github.com/Ikaleio/dubias)（原 `Ikaleio/lm-detector`，MIT，Copyright (c) 2026 xqy2006）
+commit `720dadf3589b2db2ca4f3646f688915349631bfb` 的 `data/unified_bank.json`（经 chanshui 2026-12-15 同步），
+数据源出 ModelTrace 的采集。文件内的 `provenance` 字段记录了来源提交与校验和。
+`test/fixtures/fingerprint-oracle.json` 同步更新为该版本 `reference-oracle.json` 的 83 维参考结果。
 
 chanshui 在自己的声明里提醒：其中 DeepSeek 的两份基线是它经官方接口自行采集的；Grok 4.6 / 4.7 的基线
 是经第三方网关采集的，只能当作"该网关返回的这个型号名"的参考样本，不能独立证明模型身份。
@@ -30,8 +31,12 @@ chanshui 在自己的声明里提醒：其中 DeepSeek 的两份基线是它经�
 ## 3. 检测思路
 
 连通、计费、缓存、流式、反作弊等检测项的设计参考了 chanshui（掺水）公开的文档与实现思路，
-代码为本项目重新编写。图片 / 动图编码器（PNG、APNG、JPEG、GIF、WebP、PDF）、模拟中转站、网站前后端
-均为本项目原创，不含第三方代码。
+代码为本项目重新编写。GPT 官方 Responses 协议核验（`channel.gpt`）、Kimi KVV 参数/工具合约校验
+（`channel.kimi`）与 DeepSeek 原厂判定（`channel.deepseek`）参考了 chanshui 的 `internal/gptcheck`、
+`internal/kimicheck`、`internal/deepseekcheck`，并按本项目检测框架重写。
+知识截止时间题库（`server/data/knowledge-anchors.mjs`）参考了 chanshui 的
+`internal/knowledge/ladder.go` 中的公开事件锚点，改写为本项目的问答与判定格式。
+图片 / 动图编码器（PNG、APNG、JPEG、GIF、WebP、PDF）、模拟中转站、网站前后端均为本项目原创，不含第三方代码。
 
 ## 4. MIT 许可证文本（适用于上面三个上游项目）
 

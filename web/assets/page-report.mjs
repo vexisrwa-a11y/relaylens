@@ -1,4 +1,4 @@
-// 报告页：页眉里的操作（分享、公开、删除）、下载与打印 + 报告正文。
+// 报告页：页眉里的操作（分享、公开、删除）、下载与打印、鉴定证书弹层 + 报告正文。
 // 发起检测的浏览器带着所有者令牌来取报告，看到的是完整版；别人打开同一个链接，拿到的是服务端去掉了接口地址的版本。
 import { api, getMeta } from './api.mjs';
 import { tokenOf, removeMine } from './local.mjs';
@@ -8,6 +8,7 @@ import { renderReport } from './report-view.mjs';
 import { attachChartHover } from './chart-hover.mjs';
 import { reveal } from './form-kit.mjs';
 import { qrSvg } from './qr.mjs';
+import { renderCertificateCanvas, certificateFileName, downloadCanvasPng, certMeta } from './certificate.mjs';
 
 async function copyText(text) {
   try {
@@ -64,6 +65,183 @@ const FORMATS = [
   ['json', 'JSON', '完整数据，可以拿去验真中心核对'],
 ];
 
+/** 当前页面的站点根地址（用于验真链接与证书二维码）：保留子路径、不带哈希。 */
+function siteBase() {
+  let dir = location.pathname;
+  if (!/\/$/.test(dir)) {
+    if (/\.(?:html?|php|aspx?)$/i.test(dir)) dir = dir.replace(/[^/]*$/, '');
+    else dir += '/';
+  }
+  return `${location.origin}${dir}`;
+}
+
+/**
+ * 鉴定证书弹层：div[role=dialog][aria-modal]（不用 <dialog>.showModal，旧内核也能用）。
+ * 打开时把焦点移到弹层、锁住页面滚动；Esc / 点遮罩 / 关闭按钮都能关闭；关闭后把焦点还给触发按钮并恢复滚动。
+ * 预览直接挂 Canvas（2 倍绘制），"下载 PNG"复用同一张画布。
+ * @param {object} report
+ * @param {() => {siteName?: string, siteUrl?: string|null, cert?: object|null}} getOpts
+ */
+function createCertModal(report, getOpts) {
+  const host = document.createElement('div');
+  host.innerHTML = String(html`<div class="cert-modal" id="cert-modal" hidden>
+<div class="cert-dialog" role="dialog" aria-modal="true" aria-labelledby="cert-modal-title" aria-describedby="cert-modal-desc" tabindex="-1">
+<div class="cert-dialog-h">
+<p class="cert-dialog-kicker">${icon('seal', 15)}鉴定证书 · CERTIFICATE</p>
+<h2 class="cert-dialog-title" id="cert-modal-title">模型鉴定证书 · ${report.target?.model ?? '—'}</h2>
+<button class="cert-x" type="button" data-cert-close aria-label="关闭证书预览">${icon('close', 20)}</button>
+</div>
+<p class="cert-dialog-desc" id="cert-modal-desc">证书包含证书编号、模型、分数与等级、结论、渠道与官 Key 标记、Top 发现、维度得分、检测时间与验真二维码；下载的是 2 倍高清 PNG（3200 × 2240）。</p>
+<div class="cert-stage" data-cert-stage><p class="cert-stage-note">正在绘制证书…</p></div>
+<div class="cert-dialog-f">
+<p class="cert-dialog-note" data-cert-note role="status"></p>
+<div class="cert-dialog-actions"><button class="btn primary" type="button" data-cert-download>${icon('download', 15)}下载 PNG</button><button class="btn" type="button" data-cert-close>关闭</button></div>
+</div>
+</div>
+</div>`);
+  const modal = host.firstElementChild;
+  if (!modal) throw new Error('证书弹层没能创建出来');
+  document.body.append(modal);
+
+  const stage = modal.querySelector('[data-cert-stage]');
+  const note = modal.querySelector('[data-cert-note]');
+  const dialog = modal.querySelector('.cert-dialog');
+  let canvas = null;
+  let lastFocus = null;
+
+  const isOpen = () => !modal.hidden;
+  const say = (text) => {
+    if (note) note.textContent = text;
+  };
+
+  function ensureCanvas() {
+    if (canvas) return canvas;
+    try {
+      canvas = renderCertificateCanvas(report, getOpts());
+      if (stage) {
+        stage.innerHTML = '';
+        stage.append(canvas);
+      }
+      return canvas;
+    } catch (err) {
+      canvas = null;
+      if (stage) {
+        stage.innerHTML = '';
+        const p = document.createElement('p');
+        p.className = 'cert-stage-note';
+        p.textContent = `证书生成失败：${err?.message ?? '未知原因'}`;
+        stage.append(p);
+      }
+      throw err;
+    }
+  }
+
+  function onKey(e) {
+    if (!isOpen()) return;
+    if (e.key === 'Escape' || e.key === 'Esc') {
+      e.preventDefault();
+      close();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    // 焦点留在弹层里：Tab 在首尾之间循环
+    const list = [...dialog.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(
+      (el) => !el.disabled && !el.hidden && el.offsetParent !== null,
+    );
+    if (!list.length) {
+      e.preventDefault();
+      dialog.focus({ preventScroll: true });
+      return;
+    }
+    const first = list[0];
+    const last = list[list.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey) {
+      if (active === first || active === dialog || !dialog.contains(active)) {
+        e.preventDefault();
+        last.focus({ preventScroll: true });
+      }
+    } else if (active === last || !dialog.contains(active)) {
+      e.preventDefault();
+      first.focus({ preventScroll: true });
+    }
+  }
+
+  function open(trigger) {
+    if (isOpen()) return;
+    // 触发按钮在 onClick 里会先被 disabled（焦点会掉到 body），所以优先记传进来的按钮；关闭后把焦点还给它
+    lastFocus = trigger || document.activeElement;
+    modal.hidden = false;
+    document.documentElement.classList.add('cert-open');
+    say('');
+    try {
+      ensureCanvas();
+    } catch {
+      /* 错误信息已经显示在 stage 里 */
+    }
+    dialog.focus({ preventScroll: true });
+  }
+
+  function close() {
+    if (!isOpen()) return;
+    modal.hidden = true;
+    document.documentElement.classList.remove('cert-open');
+    say('');
+    const back = lastFocus;
+    lastFocus = null;
+    if (back && typeof back.focus === 'function' && document.contains(back)) back.focus({ preventScroll: true });
+  }
+
+  async function save() {
+    const btn = modal.querySelector('[data-cert-download]');
+    if (btn) btn.disabled = true;
+    try {
+      const c = ensureCanvas();
+      const name = certificateFileName(report, getOpts());
+      await downloadCanvasPng(c, name);
+      say(`已开始下载 ${name}（3200 × 2240 PNG）。`);
+    } catch (err) {
+      say(`下载失败：${err?.message ?? '请重试。'}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  const onClick = (e) => {
+    const el = e.target && typeof e.target.closest === 'function' ? e.target : null;
+    if (!el) return;
+    if (el.closest('[data-cert-close]')) {
+      e.preventDefault();
+      close();
+      return;
+    }
+    if (el.closest('[data-cert-download]')) {
+      e.preventDefault();
+      void save();
+      return;
+    }
+    if (e.target === modal) close(); // 点遮罩关闭
+  };
+
+  modal.addEventListener('click', onClick);
+  document.addEventListener('keydown', onKey);
+
+  return {
+    modal,
+    open,
+    close,
+    ensureCanvas,
+    save,
+    destroy() {
+      document.removeEventListener('keydown', onKey);
+      modal.removeEventListener('click', onClick);
+      close();
+      modal.remove();
+      canvas = null;
+    },
+  };
+}
+
 export async function reportPage(view, id, alive) {
   const token = tokenOf(id);
   let doc;
@@ -83,9 +261,14 @@ export async function reportPage(view, id, alive) {
   if (!alive()) return undefined;
   const { report } = doc;
   const owner = Boolean(doc.owner && token);
+  // 只有完成的正式检测才签发鉴定证书（失败、取消、绘图对比、演示数据不签发）
+  const canCert = report.status === 'done' && report.suite !== 'draw' && !report.demo;
   // 绘图对比没有总分，不进全站报告；只选了部分维度的检测由服务端说明原因。被管理员撤下的报告不能再公开
   const canPublish = owner && meta.publicFeed && !report.demo && report.status === 'done' && report.suite !== 'draw' && !doc.locked;
   const link = `${location.origin}${location.pathname}#/r/${id}`;
+  const siteUrl = siteBase();
+  // 证书元信息优先用服务端 doc.cert；接口还没返回时由 certMeta 按编号规则兜底
+  const opts = () => ({ siteName: meta.name, siteUrl, cert: doc.cert && typeof doc.cert === 'object' ? doc.cert : null });
 
   const ops = html`<div class="rp-actions" role="group" aria-label="报告操作">
 <button class="btn primary" type="button" data-act="share" aria-expanded="false" aria-controls="share-box">${icon('share', 15)}分享</button>
@@ -95,6 +278,8 @@ ${owner ? html`<button class="btn danger" type="button" data-act="delete">删除
   const privacy = report.demo ? '这是演示报告，检测的是本站内置的模拟中转站。' : owner ? '接口地址只有你（这个浏览器）看得到：分享出去的链接、别人下载的文件里都没有它。' : '你看到的是分享版：被测的接口地址、域名和 IP 已隐藏，只有发起检测的人看得到。';
   const listed = owner ? (doc.public ? '结果已公开：模型、得分和这份报告出现在"全站报告"里（不含接口地址）。' : doc.locked ? '管理员已经把它从全站报告里撤下。' : '它没有出现在全站报告里。') : '';
   const tools = html`<div class="toolbar rp-tools" role="group" aria-label="下载与打印">
+${canCert ? html`<button class="btn primary" type="button" data-act="cert" title="预览鉴定证书，可下载 2 倍高清 PNG">${icon('seal', 15)}鉴定证书</button>
+<button class="btn" type="button" data-act="cert-download" title="直接下载 3200 × 2240 的鉴定证书 PNG">${icon('download', 15)}下载证书 PNG</button>` : ''}
 ${FORMATS.map(([f, label, tip]) => html`<button class="btn" type="button" data-act="download" data-format="${f}" title="${tip}">${icon('download', 15)}下载 ${label}</button>`)}
 <button class="btn" type="button" data-act="print" title="用浏览器的打印功能，可以另存为 PDF">${icon('printer', 15)}打印 / PDF</button>
 </div>
@@ -110,7 +295,7 @@ ${owner && !report.demo ? html`<label class="check rp-redact"><input type="check
 </div>
 <p class="toolbar-note" id="toolbar-note" role="status">报告保存到 ${fmtTime(doc.expiresAt)}。${privacy}${listed}</p>`;
   const probeTools = report.probes.length ? html`<span class="probe-tools" role="group" aria-label="筛选检测项"><button class="btn" type="button" data-act="issues" aria-pressed="false">只看有问题的</button><button class="btn" type="button" data-act="expand">全部展开</button><button class="btn" type="button" data-act="collapse">全部收起</button></span>` : '';
-  view.innerHTML = renderReport(report, { siteName: meta.name, metrics: meta.draw?.metrics, actions: ops, tools, probeTools, art: (probeId, side) => `api/reports/${id}/art/${encodeURIComponent(probeId)}${side === 'control' ? '?side=control' : ''}` });
+  view.innerHTML = renderReport(report, { siteName: meta.name, siteUrl, cert: doc.cert && typeof doc.cert === 'object' ? doc.cert : null, metrics: meta.draw?.metrics, actions: ops, tools, probeTools, art: (probeId, side) => `api/reports/${id}/art/${encodeURIComponent(probeId)}${side === 'control' ? '?side=control' : ''}` });
 
   const note = view.querySelector('#toolbar-note');
   const box = view.querySelector('#share-box');
@@ -120,6 +305,15 @@ ${owner && !report.demo ? html`<label class="check rp-redact"><input type="check
   if (typeof navigator.share === 'function') view.querySelector('[data-native]').hidden = false;
   attachChartHover(view);
   const stopReveal = reveal(view);
+  let certUi = null;
+  if (canCert) {
+    try {
+      certUi = createCertModal(report, opts);
+    } catch (err) {
+      // 弹层创建失败（极旧内核等）：不影响报告阅读，下载按钮会给出错误提示
+      certUi = null;
+    }
+  }
 
   const probes = () => [...view.querySelectorAll('details.probe')];
   const actions = {
@@ -156,6 +350,20 @@ ${owner && !report.demo ? html`<label class="check rp-redact"><input type="check
       } catch (err) {
         if (err?.name !== 'AbortError') say('系统分享没有成功，请改用"复制链接"。');
       }
+    },
+    cert(btn) {
+      if (!certUi) {
+        say('当前浏览器无法打开证书预览，请改用"下载证书 PNG"。');
+        return;
+      }
+      certUi.open(btn);
+    },
+    async 'cert-download'() {
+      if (!certUi) throw new Error('当前浏览器不支持生成证书图片，请换一个浏览器再试。');
+      const canvas = certUi.ensureCanvas();
+      const name = certificateFileName(report, opts());
+      await downloadCanvasPng(canvas, name);
+      say(`已开始下载 ${name}（3200 × 2240 PNG）。证书编号 ${certMeta(report, opts()).certNo}。`);
     },
     async download(btn) {
       const redact = !owner || Boolean(view.querySelector('[data-redact]')?.checked);
@@ -200,6 +408,7 @@ ${owner && !report.demo ? html`<label class="check rp-redact"><input type="check
   view.addEventListener('click', onClick);
   return () => {
     view.removeEventListener('click', onClick);
+    certUi?.destroy();
     stopReveal?.();
   };
 }

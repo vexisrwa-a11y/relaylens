@@ -2,6 +2,7 @@
 import { html, STATUS, HIDDEN, fmtNum, fmtDuration, clip, tableOf } from './util.mjs';
 import { chip } from './report-probe.mjs';
 import { ratioChart } from './ratio-chart.mjs';
+import { certMeta } from './certificate.mjs';
 
 const tile = (label, value, note = '') => html`<div class="tile"><div class="tile-label">${label}</div><div class="tile-value">${value}</div>${note ? html`<div class="tile-note">${note}</div>` : ''}</div>`;
 
@@ -90,8 +91,12 @@ ${f.attempts?.length ? tableOf(['尝试的协议', 'HTTP 状态', '结果'], f.a
 <p class="muted">常见原因：接口地址多写或少写了 /v1；密钥没有这个模型的权限；模型名与网关上的名字不一致；网关只接受特定的客户端。</p></section>`;
 }
 
-export function methodSection(report, { siteName, siteUrl }) {
+export function methodSection(report, { siteName, siteUrl, utc } = {}) {
   const s = report.seal;
+  const cert = certMeta(report, { siteName, siteUrl });
+  const canCert = report.status === 'done' && report.suite !== 'draw' && !report.demo;
+  // 离线文件里没有站点地址时，验真链接只剩 "#/verify?..."（点了没反应），这时只说明证书与在线验真入口
+  const linkOk = /^https?:\/\//i.test(cert.verifyUrl) || !utc;
   const counts = Object.fromEntries(Object.keys(STATUS).map((k) => [k, report.probes.filter((p) => (p.excused ? 'info' : p.status) === k).length]));
   return html`<section class="card" id="sec-method"><h2>怎么读这份报告</h2>
 <ul class="details">
@@ -103,6 +108,7 @@ export function methodSection(report, { siteName, siteUrl }) {
 <li><strong>题目是现场生成的。</strong>验证码、图片、动图、随机数每次都不同（本次随机种子 ${report.seed}），预存答案对不上。</li>
 </ul>
 ${s ? html`<h3>报告封印</h3><p class="muted">出具这份报告的检测站用自己的密钥对结论、分数和每一项的状态做了签名。把 JSON 版报告提交到该站的"验真中心"，可以确认它没有被改过分数。</p><p class="seal"><code>${s.alg} · 密钥指纹 ${s.keyId} · ${s.mac}</code></p>` : ''}
+${canCert ? (linkOk ? html`<p class="muted">鉴定证书：证书编号 <code>${cert.certNo}</code>，签发方 ${cert.issuer}。在线打开报告时，顶部"鉴定证书"可预览并下载带二维码的高清 PNG；也可以在验真中心打开 <a href="${cert.verifyUrl}" rel="noopener">${cert.verifyUrl}</a>，核对这份报告的封印与证书编号。</p>` : html`<p class="muted">鉴定证书：证书编号 <code>${cert.certNo}</code>，签发方 ${cert.issuer}。在线打开报告时，顶部"鉴定证书"可预览并下载带二维码的高清 PNG，并在验真中心打开验真链接（这份离线文件没有写入站点地址，所以这里不显示链接）。</p>`) : html`<p class="muted">本次检测没有签发鉴定证书（${report.demo ? '演示数据' : report.status === 'done' ? '绘图对比报告' : '检测未完成'}）；报告本身仍可导出和验真。</p>`}
 <p class="muted">报告编号 ${report.id} · 检测引擎 ${report.version} · 评分规则 ${report.scoringVersion}${siteName ? ` · ${siteName}` : ''}${siteUrl ? html` · <a href="${siteUrl}" rel="noopener">${siteUrl}</a>` : ''}</p>
 </section>`;
 }

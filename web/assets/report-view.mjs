@@ -1,49 +1,24 @@
 // 整份报告的渲染入口。renderReport() 返回一段 HTML 字符串：
 // 网站把它放进页面，导出功能把它包进一个独立的 HTML 文件 —— 两边看到的是同一份内容。
+//
+// 顶部是"鉴定证书卡"：深色墨黑底 + 暖金描边，包含证书编号、模型、检测时间、套餐、协议、实测消耗、
+// 结论、等级、分数环、渠道与官 Key 徽标、发现列表、维度条、印章与验真链接；网页上的操作按钮
+// （分享、公开、删除、下载、打印）由 o.actions / o.tools 传进来，离线导出不传，卡片照样完整可读。
 import { html, STATUS, SUITE_TITLE, HIDDEN, HIDDEN_NOTE, fmtTime, fmtTimeUTC, fmtDuration, fmtNum, toneOfScore } from './util.mjs';
 import { icon } from './icons.mjs';
 import { meter, segBar, scoreRing } from './report-charts.mjs';
 import { probeCard, chip } from './report-probe.mjs';
 import { statsSection, gatewaySection, comparisonSection, signalsSection, failureSection, methodSection } from './report-sections.mjs';
 import { drawReportBody } from './draw-view.mjs';
-import { channelSection, quizSection, channelProbe } from './report-extra.mjs';
+import { channelSection, quizSection, channelProbe, channelView, channelBadge } from './report-extra.mjs';
+import { certMeta } from './certificate.mjs';
 
-const VERDICT_ICON = { ok: '✓', warn: '!', bad: '✕', muted: '?' };
+const VERDICT_ICON = { ok: '✓', warn: '!', bad: '✕', muted: '?', info: 'i' };
 const FINDING = { critical: ['确凿', 'bad'], bad: ['异常', 'bad'], warn: ['疑点', 'warn'], note: ['说明', 'muted'] };
-const TONES = new Set(['ok', 'warn', 'bad', 'muted']);
+const TONES = new Set(['ok', 'warn', 'bad', 'muted', 'info']);
 
 /** "仅检测者可见"的小标记（带一个划掉的眼睛）。 */
 export const hiddenMark = () => html`<span class="rp-hidden" title="${HIDDEN_NOTE}">${icon('hide', 14)}${HIDDEN}</span>`;
-
-/**
- * 页眉卡片：大号的模型名、检测时间与实测消耗，下面一个灰底信息框（接口、协议、对照组……）。
- * 别人打开的报告（report.redacted）里没有接口地址：那一栏写"仅检测者可见"。
- * o.actions / o.tools 是网页上才有的操作按钮（分享、公开、下载……），导出的离线文件里没有。
- */
-function head(report, o) {
-  const t = report.target;
-  const c = report.control;
-  const u = report.usage;
-  const time = o.utc ? fmtTimeUTC(report.createdAt) : fmtTime(report.createdAt);
-  const tokens = u ? (u.inputTokens ?? 0) + (u.outputTokens ?? 0) : 0;
-  const items = [
-    ['接口地址', t.baseUrl ? html`<code>${t.baseUrl}</code>` : hiddenMark()],
-    ['模型系列', t.family?.known ? t.family.label : html`<span class="muted">未收录的型号，部分检测没有官方基线</span>`],
-    ['协议', t.protocolLabel ?? '未能确定'],
-    ['用时', fmtDuration(report.durationMs)],
-    ['官方对照组', c ? (c.ok ? c.host || hiddenMark() : '配置了，但没能用上') : '未配置'],
-    ['报告编号', html`<code>${report.id}</code>`],
-  ];
-  return html`<header class="card rp-head">
-<p class="rp-kind"><span class="rp-tag">报告</span>${report.suite === 'draw' ? '绘图对比报告' : '中转站检测报告'}<span class="rp-sep" aria-hidden="true">/</span>${SUITE_TITLE[report.suite] ?? report.suite}</p>
-<h1 class="rp-title">${t.model}</h1>
-<p class="rp-sub"><span class="rp-date">${time}</span>${tokens ? html`<span class="rp-usage">实测消耗 <b>${fmtNum(tokens)}</b> token${u.requests ? html`<small>${u.requests} 次请求</small>` : ''}</span>` : ''}</p>
-${report.demo ? html`<p class="banner"><strong>演示数据。</strong>这份报告检测的是本站内置的模拟中转站（角色 ${report.demo.persona}：${report.demo.note}），不代表任何真实服务。</p>` : ''}
-${report.status === 'cancelled' ? html`<p class="banner">这次检测被中途取消，结果不完整。</p>` : ''}
-<div class="rp-box"><dl class="rp-meta">${items.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>${o.actions ?? ''}</div>
-${o.tools ?? ''}
-</header>`;
-}
 
 /** 结论卡片里的发现列表：每条带分级标签和"看证据"链接。 */
 function findingList(list) {
@@ -89,41 +64,100 @@ ${segBar(parts, `通过 ${total.pass}，存疑 ${total.warn}，未通过 ${total
 </div>`;
 }
 
-/** 渠道判定的关键指标，做成一排小标签放在结论卡片里（完整的判定在"身份与渠道"一节）。 */
+/** 渠道判定的关键指标，做成一排小标签放在证书卡里（完整的判定在"身份与渠道"一节）。 */
 function channelChips(report) {
-  const p = channelProbe(report);
-  const c = p?.channel;
-  if (!c?.rows?.length) return '';
-  return html`<div class="vchips"><span class="vchips-h">${c.title}</span>${c.rows.map((r) => html`<a class="vchip tone-${TONES.has(r.tone) ? r.tone : 'muted'}" href="#sec-channel">${r.label}<b>${r.value}</b></a>`)}</div>`;
+  const v = channelView(report);
+  if (!v.rows.length) return '';
+  return html`<div class="vchips"><span class="vchips-h">${v.title}</span>${v.rows.map((r) => html`<a class="vchip tone-${TONES.has(r.tone) ? r.tone : 'muted'}" href="#sec-channel">${r.label}<b>${r.value}</b></a>`)}</div>`;
 }
 
-function verdict(report) {
-  const v = report.verdict;
-  const s = report.score;
+/**
+ * 鉴定证书卡：页眉 + 结论（非绘图报告）合成一张深色证书。
+ * 离线导出（不传 actions / tools）时仍然完整；打印时由 report.css 的 @media print 切回浅色高对比。
+ */
+function certHead(report, o, withVerdict) {
+  const t = report.target;
+  const c = report.control;
+  const u = report.usage;
+  const cert = certMeta(report, o);
+  const siteName = o.siteName || '星辰模型检测';
+  const time = o.utc ? fmtTimeUTC(report.createdAt) : fmtTime(report.createdAt);
+  const tokens = u ? (u.inputTokens ?? 0) + (u.outputTokens ?? 0) : 0;
+  const v = report.verdict ?? {};
+  const s = report.score ?? {};
   const failed = report.status === 'failed';
-  const body = [
-    failed ? '' : findingList(report.findings ?? []),
-    s.capped ? html`<p class="verdict-note">${s.capped.reason}</p>` : '',
-    failed ? '' : html`<p class="verdict-note">覆盖率 ${s.coverage}%：有 ${s.coverage}% 的检测项（按权重）拿到了可判定的结果。</p>`,
-  ].filter((x) => String(x).trim());
-  return html`<section class="card verdict tone-${v.tone}" id="sec-verdict">
-<p class="sec-label">检测结论</p>
-<div class="verdict-main">
-<div class="score" aria-label="综合得分 ${s.total ?? '无'}，等级 ${s.grade}">
+  const tone = TONES.has(v.tone) ? v.tone : 'muted';
+  const seal = report.seal;
+  // 只有完成的正式检测才签发鉴定证书（失败、取消、绘图对比、演示数据都不签发；它们仍显示报告本身）
+  const canCert = report.status === 'done' && report.suite !== 'draw' && !report.demo;
+  const stampText = report.demo ? '演示数据' : report.status === 'cancelled' ? '已取消' : failed ? '未完成' : '已鉴定';
+  // 离线导出没有站点地址时，验真链接只剩 "#/verify?..."，点了没反应 —— 这种情况直接省略
+  const showVerify = canCert && !(o.utc && !/^https?:\/\//i.test(cert.verifyUrl));
+  const items = [
+    ['接口地址', t.baseUrl ? html`<code>${t.baseUrl}</code>` : hiddenMark()],
+    ['模型系列', t.family?.known ? t.family.label : html`<span class="muted">未收录的型号，部分检测没有官方基线</span>`],
+    ['协议', t.protocolLabel ?? '未能确定'],
+    ['用时', fmtDuration(report.durationMs)],
+    ['官方对照组', c ? (c.ok ? c.host || hiddenMark() : '配置了，但没能用上') : '未配置'],
+    ['报告编号', html`<code>${report.id}</code>`],
+  ];
+
+  let verdictBlock = '';
+  if (withVerdict) {
+    const body = [
+      failed ? '' : findingList(report.findings ?? []),
+      s.capped ? html`<p class="verdict-note">${s.capped.reason}</p>` : '',
+      failed ? '' : html`<p class="verdict-note">覆盖率 ${s.coverage}%：有 ${s.coverage}% 的检测项（按权重）拿到了可判定的结果。</p>`,
+    ].filter((x) => String(x).trim());
+    verdictBlock = html`<div class="cert-verdict">
+<div class="score cert-gauge" aria-label="综合得分 ${s.total ?? '无'}，等级 ${s.grade ?? '—'}">
 ${failed || s.total == null ? '' : scoreRing(s.total)}
 <div class="score-num">${failed || s.total == null ? '—' : s.total}</div>
-<div class="score-side"><span class="score-of">/ 100</span><span class="grade">等级 ${s.grade}</span></div>
+<div class="score-side"><span class="score-of">/ 100</span><span class="grade">等级 ${s.grade ?? '—'}</span></div>
 </div>
-<div class="verdict-head">
-<p class="verdict-label"><span class="chip-ico" aria-hidden="true">${VERDICT_ICON[v.tone] ?? '?'}</span>${v.label}</p>
-<p class="verdict-headline">${v.headline}</p>
+<div class="verdict-head cert-vhead">
+<p class="verdict-label"><span class="chip-ico" aria-hidden="true">${VERDICT_ICON[tone] ?? '?'}</span>${v.label ?? '—'}</p>
+<p class="verdict-headline">${v.headline ?? ''}</p>
 </div>
-${body.length ? html`<div class="verdict-body">${body}</div>` : ''}
+<div class="verdict-body cert-vbody">
+${channelBadge(report)}
+${body.length ? body : ''}
 </div>
-${failed ? '' : dimGrid(report)}
-${failed ? '' : strip(report)}
-${failed ? '' : channelChips(report)}
-</section>`;
+</div>`;
+  }
+
+  return html`<header class="card cert tone-${tone}" id="sec-cert">
+<div class="cert-mast">
+<div class="cert-brand">
+<span class="cert-emblem" aria-hidden="true">${icon('seal', 26)}</span>
+<span class="cert-brand-text"><span class="cert-brand-org">${siteName}</span><span class="cert-brand-en">MODEL AUDIT CERTIFICATE</span></span>
+</div>
+<div class="cert-ident"><span class="cert-ident-k">证书编号 · CERT NO.</span><span class="cert-ident-v"><code>${cert.certNo}</code></span></div>
+</div>
+<div class="cert-rule" aria-hidden="true"></div>
+<div class="cert-top">
+<div class="cert-title-wrap">
+<p class="cert-kind"><span class="cert-tag">鉴定报告</span>${report.suite === 'draw' ? '绘图对比报告' : '中转站检测报告'}<span class="cert-sep" aria-hidden="true">/</span>${SUITE_TITLE[report.suite] ?? report.suite}</p>
+<h1 class="cert-model">${t.model}</h1>
+<p class="cert-sub">
+<span class="cert-sub-item"><i>检测时间</i>${time}</span>
+<span class="cert-sub-item"><i>套餐</i>${SUITE_TITLE[report.suite] ?? report.suite}</span>
+<span class="cert-sub-item"><i>协议</i>${t.protocolLabel ?? '未能确定'}</span>
+${tokens ? html`<span class="cert-sub-item"><i>实测消耗</i><b>${fmtNum(tokens)}</b> token${u.requests ? html` · ${u.requests} 次请求` : ''}</span>` : ''}
+</p>
+</div>
+<div class="cert-stamp" aria-hidden="true"><span class="cert-stamp-t">${stampText}</span><span class="cert-stamp-s">${seal ? `${seal.alg ?? 'HMAC-SHA256'} 签章` : '未签章'}</span></div>
+</div>
+${report.demo ? html`<p class="banner"><strong>演示数据。</strong>这份报告检测的是本站内置的模拟中转站（角色 ${report.demo.persona}：${report.demo.note}），不代表任何真实服务。</p>` : ''}
+${report.status === 'cancelled' ? html`<p class="banner">这次检测被中途取消，结果不完整。</p>` : ''}
+${verdictBlock}
+${withVerdict && !failed ? dimGrid(report) : ''}
+${withVerdict && !failed ? strip(report) : ''}
+${withVerdict && !failed ? channelChips(report) : ''}
+<div class="rp-box cert-meta-box"><dl class="rp-meta">${items.map(([k, val]) => html`<div><dt>${k}</dt><dd>${val}</dd></div>`)}</dl>${o.actions ?? ''}</div>
+${showVerify ? html`<p class="cert-verify">${icon('seal', 14)}<span>验真</span><a href="${cert.verifyUrl}" rel="noopener">${cert.verifyUrl}</a><code>${cert.certNo}</code>${cert.signed ? html`<span class="cert-verify-ok">已签章</span>` : ''}</p>` : ''}
+${o.tools ?? ''}
+</header>`;
 }
 
 /**
@@ -164,22 +198,22 @@ function probes(report, o) {
 
 /**
  * @param {object} report
- * @param {{siteName?: string, siteUrl?: string|null, utc?: boolean, art?: (probeId: string, side: 'target'|'control') => string, metrics?: string[][], actions?: unknown, tools?: unknown, probeTools?: unknown}} [o]
- *   actions / tools / probeTools：网页上的操作按钮（html`` 的结果），分别放在页眉信息框里、页眉底部、逐项明细的标题行；导出文件不传
+ * @param {{siteName?: string, siteUrl?: string|null, cert?: object|null, utc?: boolean, art?: (probeId: string, side: 'target'|'control') => string, metrics?: string[][], actions?: unknown, tools?: unknown, probeTools?: unknown}} [o]
+ *   actions / tools / probeTools：网页上的操作按钮（html`` 的结果），分别放在证书卡的信息框里、证书卡底部、逐项明细的标题行；导出文件不传
+ *   cert：服务端给的证书元信息（doc.cert）；没有时按 XC-YYYYMMDD(UTC+8)-<id 前8位大写> 兜底
  *   art：模型画作的图片地址（网页上指向本站的画作接口；不给则内嵌为 data: 地址，导出离线文件时用）
  * @returns {string}
  */
 export function renderReport(report, o = {}) {
   if (report.suite === 'draw' && report.status !== 'failed') {
     return String(html`<article class="report report-draw" data-report="${report.id}">
-${head(report, o)}
+${certHead(report, o, false)}
 ${drawReportBody(report, o)}
 </article>`);
   }
   const failed = report.status === 'failed';
   return String(html`<article class="report" data-report="${report.id}">
-${head(report, o)}
-${verdict(report)}
+${certHead(report, o, true)}
 ${failureSection(report)}
 ${group('身份与渠道', [{ body: signalsSection(report), wide: true }, { body: channelSection(report) }, { body: failed ? '' : gatewaySection(report) }])}
 ${group('能力与性能', [{ body: quizSection(report) }, { body: failed ? '' : statsSection(report) }, { body: comparisonSection(report), wide: true }])}
@@ -188,4 +222,4 @@ ${methodSection(report, o)}
 </article>`);
 }
 
-export { chip, STATUS };
+export { chip, STATUS, channelProbe };

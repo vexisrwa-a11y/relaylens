@@ -230,6 +230,47 @@ test('思维链签名：识别伪造标记，篡改只改一个字符', () => {
   assert.equal([...t].filter((ch, i) => ch !== sig[i]).length, 1);
 });
 
+test('思维链签名：解析 protobuf ch.f21 时间戳，区分现签 / 历史签 / v4 伪造信封', () => {
+  const varint = (n) => {
+    const out = [];
+    let x = n;
+    do {
+      let b = x % 128;
+      x = Math.floor(x / 128);
+      if (x) b |= 128;
+      out.push(b);
+    } while (x);
+    return Buffer.from(out);
+  };
+  const fv = (num, n) => Buffer.concat([varint(num * 8), varint(n)]);
+  const fb = (num, b) => Buffer.concat([varint(num * 8 + 2), varint(b.length), b]);
+  const build = (version, ts, channelTs = true) => {
+    const channel = Buffer.concat([fv(2, 1), channelTs ? fv(21, ts) : Buffer.alloc(0), fb(5, Buffer.alloc(64, 7)), fb(11, Buffer.alloc(16, 9))]);
+    const middle = Buffer.concat([fb(1, channel), fb(2, Buffer.alloc(12, 1)), fb(3, Buffer.alloc(12, 2)), fb(4, Buffer.alloc(48, 3)), fb(5, Buffer.alloc(200, 4))]);
+    return Buffer.concat([fv(1, version), fb(2, middle)]).toString('base64');
+  };
+  const now = Math.floor(Date.now() / 1000);
+  const stale = inspectSignature(build(2, now - 3600));
+  assert.equal(stale.forged, false);
+  assert.equal(stale.version, 2);
+  assert.equal(stale.hasTimestamp, true);
+  assert.equal(stale.stale, true);
+  assert.equal(stale.fresh, false);
+  assert.ok(stale.ageSeconds >= 3500 && stale.ageSeconds <= 3700, String(stale.ageSeconds));
+  const fresh = inspectSignature(build(2, now - 10));
+  assert.equal(fresh.hasTimestamp, true);
+  assert.equal(fresh.fresh, true);
+  assert.equal(fresh.stale, false);
+  // 真实 v4 信封不内嵌明文时间戳；v4 + f21 是仿 protobuf 的伪造结构
+  const forged = inspectSignature(build(4, now - 10));
+  assert.equal(forged.forged, true);
+  assert.match(forged.reason, /v4/);
+  // 无时间戳的旧信封不因为缺 f21 被当成伪造
+  const old = inspectSignature(build(2, now, false));
+  assert.equal(old.forged, false);
+  assert.equal(old.hasTimestamp, false);
+});
+
 test('反作弊：伪造标记只认被分隔符隔开的一整段，随机 ID 里碰巧拼出的片段不算', () => {
   for (const id of ['msg_local_abc123', 'chatcmpl-mock-1', 'fake.123', 'toolu_replay_x9', 'MOCK-123', 'resp:dummy', 'local-0001']) assert.equal(hasSyntheticMarker(id), true, id);
   for (const id of ['msg_01MOckR4Cs7O8l8G6hk15T03', 'msg_01fakeXyz8l8G6hk15T03aa', 'chatcmpl-AbCmockDeF123', 'msg_bdrk_01XFDUDYJgAACzvnptvVoYEL', 'toolu_01A09q90qw90lq917835lq9', 'a1b2-Mock_c3', '', null, undefined]) assert.equal(hasSyntheticMarker(id), false, String(id));

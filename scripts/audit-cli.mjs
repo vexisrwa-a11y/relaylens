@@ -56,6 +56,7 @@ export function printReport(report, { verbose = false } = {}) {
     return lines.join('\n');
   }
   lines.push(`得分  ${s.total ?? '—'} (${s.grade})   覆盖率 ${s.coverage}%${s.capped ? `   ${s.capped.reason}` : ''}`);
+  if (report.channel) lines.push(`渠道  ${report.channel.label}${report.channel.confidenceLabel && report.channel.confidence !== 'none' ? `（把握：${report.channel.confidenceLabel}）` : ''}`);
   lines.push('');
   for (const d of report.dimensions) {
     const c = d.counts;

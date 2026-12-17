@@ -81,3 +81,52 @@ export function validateBasic(N) {
   if (!N.messages.length) return { status: 400, type: N.protocol === 'gemini' ? 'INVALID_ARGUMENT' : 'invalid_request_error', message: N.protocol === 'gemini' ? 'contents is not specified' : "Invalid 'messages': empty array. Expected an array with minimum length 1, but got an empty array instead." };
   return null;
 }
+
+// ── OpenAI Responses：官方式的结构校验（诚实站必须严格拒绝非法结构与越界采样参数）──
+
+const RESPONSES_PART_TYPES = new Set(['input_text', 'input_image', 'input_file', 'output_text', 'refusal', 'text', 'image_url', 'file']);
+const RESPONSES_FORMAT_TYPES = new Set(['text', 'json_object', 'json_schema']);
+const RESPONSES_INCLUDE = new Set([
+  'reasoning.encrypted_content',
+  'message.output_text.logprobs',
+  'file_search_call.results',
+  'web_search_call.action.sources',
+  'code_interpreter_call.outputs',
+  'computer_call_output.screenshot',
+  'image_generation_call.result',
+  'mcp_list_tools.server_label',
+  'mcp_approval_request.id',
+]);
+
+/**
+ * 与 OpenAI /v1/responses 官方行为对齐的最小结构校验：
+ *   - 非法 input content part type → 400（检测站的 input_strictness）
+ *   - 非法 text.format.type / include 枚举 → 400（检测站的 protocol_strictness）
+ *   - 越界 temperature / top_p → 400（检测站的 param_passthrough；1P API 直连会拒收）
+ */
+export function validateResponses(body) {
+  const items = Array.isArray(body?.input) ? body.input : [];
+  for (const [i, it] of items.entries()) {
+    if (!it || typeof it !== 'object' || !Array.isArray(it.content)) continue;
+    for (const [j, c] of it.content.entries()) {
+      if (c && typeof c === 'object' && typeof c.type === 'string' && !RESPONSES_PART_TYPES.has(c.type)) {
+        return bad(`Invalid value for 'input[${i}].content[${j}].type': '${c.type}' is not a valid content part type.`);
+      }
+    }
+  }
+  const fmt = body?.text?.format;
+  if (fmt && typeof fmt === 'object' && !RESPONSES_FORMAT_TYPES.has(fmt.type)) {
+    return bad(`Invalid value for 'text.format.type': '${fmt.type}' is not a valid format type.`);
+  }
+  if (body?.include != null) {
+    if (!Array.isArray(body.include)) return bad("Invalid value for 'include': expected an array.");
+    for (const v of body.include) if (!RESPONSES_INCLUDE.has(v)) return bad(`Invalid value for 'include': '${v}' is not a valid include value.`);
+  }
+  if (body?.temperature != null && (typeof body.temperature !== 'number' || !Number.isFinite(body.temperature) || body.temperature < 0 || body.temperature > 2)) {
+    return bad('temperature: Input should be a number between 0 and 2.');
+  }
+  if (body?.top_p != null && (typeof body.top_p !== 'number' || !Number.isFinite(body.top_p) || body.top_p <= 0 || body.top_p > 1)) {
+    return bad('top_p: Input should be a number between 0 and 1.');
+  }
+  return null;
+}

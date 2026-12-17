@@ -229,7 +229,7 @@
   }
   function loadFeed() {
     if (!document.querySelector('[data-stats]') && !document.querySelector('[data-recent]')) return;
-    getJson('api/public/reports?size=8', function (data) {
+    getJson('api/public/reports?size=14', function (data) {
       paintStats(data);
       paintRecent(data);
     });
@@ -316,6 +316,41 @@
       if (!document.hidden) loadFeed();
     }, 2 * 60 * 1000);
     document.addEventListener('relaylens:feed', loadFeed);
+    // 通用复制按钮：服务端直出的页面（更新日志等）没有应用脚本，也可以复制开源地址、本地运行命令
+    document.addEventListener('click', function (e) {
+      var t = e.target;
+      while (t && t !== document && !(t.getAttribute && t.getAttribute('data-copy'))) t = t.parentNode;
+      if (!t || t === document || t.disabled) return;
+      var text = t.getAttribute('data-copy') || '';
+      if (!text) return;
+      var old = t.innerHTML;
+      var done = function (ok) {
+        t.textContent = ok ? '已复制' : '复制失败，请手动复制';
+        setTimeout(function () { t.innerHTML = old; }, 1800);
+      };
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () { done(true); }, function () { fallback(); });
+        } else fallback();
+      } catch (err) {
+        fallback();
+      }
+      function fallback() {
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', '');
+          ta.className = 'offscreen';
+          document.body.appendChild(ta);
+          ta.select();
+          var ok = document.execCommand('copy');
+          document.body.removeChild(ta);
+          done(ok);
+        } catch (err2) {
+          done(false);
+        }
+      }
+    });
   });
 
   // 应用脚本（app.mjs）一开始运行就会在 <html> 上留下 data-app。页面加载完它还没出现，说明脚本没跑起来。

@@ -1,7 +1,11 @@
 // 渠道判定的推断逻辑：用拼出来的"事实"逐类验证结论和把握。
-import test from 'node:test';
+import test, { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { judgeClaude, judgeDeepSeek, productAnswer, idChannel } from '../server/lib/channel.mjs';
+import { judgeGeneric, isOfficialHost } from '../server/lib/channel.mjs';
+import { signatureState } from '../server/probes/channel.mjs';
+import { runAudit, selectProbes } from '../server/engine/runner.mjs';
+import { startMockRelay } from '../mock/mock-relay.mjs';
 
 const MSG = 'msg_01XFDUDYJgAACzvnptvVoYEL';
 const TOOL = 'toolu_01A09q90qw90lq917835lq9';
@@ -120,4 +124,164 @@ test('DeepSeek：证据相互抵消时不下结论；编出来的缓存命中要
   const fabricated = judgeDeepSeek(ds({ cache: { state: 'fabricated', via: 'deepseek', tokens: 1984, note: '' } }));
   assert.equal(row(fabricated, 'cache'), '造假');
   assert.ok(fabricated.scores.official < judgeDeepSeek(ds()).scores.official - 4);
+});
+
+// ── DeepSeek 升级：logprobs 透传 / 非法参数严格性 / SSE 原生帧 / 工具调用 ID ──────
+
+const UPGRADE = {
+  logprobs: { state: 'present', tokens: 6, detail: '返回完整 content logprobs（6 tokens，top_5）' },
+  paramStrictness: { state: 'strict', detail: 'temperature=99:400；top_p=5:400；n=0:400' },
+  sse: { state: 'native', detail: 'SSE 帧保留官方缓存字段并以 [DONE] 结束' },
+  toolCallId: 'call_00_AbCdEfGhIjKlMnOpQrStUv',
+};
+
+test('DeepSeek 升级：logprobs / 参数严格 / SSE 原生 / 官方工具 ID 全部命中 → 官方且把握更高', () => {
+  const base = judgeDeepSeek(ds());
+  const v = judgeDeepSeek(ds(UPGRADE));
+  assert.deepEqual([v.key, v.confidence], ['official', 'high']);
+  assert.ok(v.scores.official > base.scores.official, '新增正面证据应提高官方分');
+  assert.deepEqual(v.rows.slice(-3).map((r) => [r.label, r.value, r.tone]), [['Logprobs', '有', 'ok'], ['参数严格', '是', 'ok'], ['SSE 原生', '是', 'ok']]);
+  assert.ok(v.evidence.some((e) => /logprobs 原样透传/.test(e.text)));
+  assert.ok(v.evidence.some((e) => /call_00_/.test(e.text)));
+  assert.equal(v.checks.find((c) => c.name === 'logprobs').pass, true);
+  assert.equal(v.checks.find((c) => c.name === 'param_strictness').pass, true);
+  assert.equal(v.checks.find((c) => c.name === 'sse_wire').pass, true);
+});
+
+test('DeepSeek 升级：没有透出 logprobs / 200 放行越界参数 / SSE 缺原生字段 → 降分；软着陆 + 缺原生特征判无法判定', () => {
+  const weak = judgeDeepSeek(ds({ logprobs: { state: 'absent', detail: 'logprobs 为 null/空' }, paramStrictness: { state: 'lenient', detail: 'temperature=99:HTTP 200 放行' }, sse: { state: 'missing', detail: 'SSE 末块缺少缓存字段' } }));
+  assert.deepEqual([weak.key, weak.confidence], ['official', 'high']);
+  assert.ok(weak.scores.official < judgeDeepSeek(ds()).scores.official - 3, '三项缺失应明显降分');
+  assert.deepEqual(weak.rows.slice(-3).map((r) => r.value), ['无', '否', '否']);
+  assert.equal(weak.rows.slice(-3)[0].tone, 'warn');
+  // 软着陆 + 缺 logprobs + SSE 缺原生字段：不再下官方结论
+  const suspicious = judgeDeepSeek(ds({ logprobs: { state: 'absent' }, paramStrictness: { state: 'softland', detail: 'temperature=99:HTTP 200 软着陆' }, sse: { state: 'missing' } }));
+  assert.deepEqual([suspicious.key, suspicious.confidence], ['unknown', 'none']);
+  assert.equal(suspicious.rows.find((r) => r.key === 'strict').value, '否（软着陆）');
+  assert.ok(suspicious.evidence.some((e) => /软着陆伪装/.test(e.text)));
+});
+
+test('DeepSeek 升级：非官方工具 ID 仅作参考不扣分；未知的新增事实不改变旧结论', () => {
+  const base = judgeDeepSeek(ds());
+  const ref = judgeDeepSeek(ds({ toolCallId: 'call_abc123' }));
+  assert.equal(ref.scores.official, base.scores.official);
+  assert.equal(ref.key, 'official');
+  assert.equal(judgeDeepSeek({ headers: [], id: '88beaa90-17fd-45fc-939c-2ef75e2d913c', requestedModel: 'deepseek-v4-flash', returnedModel: 'deepseek-v4-flash', usage: { prompt_tokens: 10, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 10 }, fingerprint: 'abc', jsonKeys: [], cache: { state: 'unknown', via: null, tokens: 0, note: '' }, reasoning: { state: 'none' }, errors: [] }).key, 'official');
+});
+
+test('通用兜底：目标域名判断与 judgeGeneric 不伪造官方结论', () => {
+  assert.deepEqual(
+    ['api.openai.com', 'api.anthropic.com', 'generativelanguage.googleapis.com', 'api.deepseek.com', 'api.moonshot.cn', 'relay.example.com', ''].map(isOfficialHost),
+    [true, true, true, true, true, false, null],
+  );
+  const v = judgeGeneric({ protocol: 'openai-chat', vendor: 'openai', vendorLabel: 'OpenAI', id: 'chatcmpl-abc', headers: ['x-request-id'], host: 'api.openai.com' });
+  assert.deepEqual([v.key, v.label, v.tone, v.confidence], ['generic', 'OpenAI 兼容通道（未做原厂鉴定）', 'muted', 'none']);
+  assert.equal(v.rows.find((r) => r.key === 'official').value, '未做原厂鉴定');
+  assert.equal(v.rows.find((r) => r.key === 'host').value, '官方域名');
+});
+
+// ── 渠道判定的"现签"一栏：优先 thinkingProbe 的 forged / stale，再看 replay / tamper 行为 ──
+
+test('signatureState：本地伪造 / 历史缓存签名优先于行为验真；再走回放/篡改行为；最后退回不定', () => {
+  const T = (data) => ({ shared: { data } });
+  const behaviorFresh = { replay: 'accepted', tamper: 'rejected', problem: null };
+  const behaviorTamper = { replay: 'accepted', tamper: 'accepted', problem: null };
+  const behaviorReplay = { replay: 'rejected', tamper: 'rejected', problem: null };
+  // 1) 伪造签名优先（即使行为验真碰巧通过）
+  const forged = signatureState(T({ thinkingProbe: { forged: true, stale: false, fresh: false, blocks: 1, signed: true }, signatureProbe: behaviorFresh }));
+  assert.equal(forged.state, 'stale');
+  assert.match(forged.note, /伪造/);
+  // 2) 历史/缓存签名（内嵌时间戳距今 > 300 秒）优先于行为验真
+  const stale = signatureState(T({ thinkingProbe: { forged: false, stale: true, fresh: false, ageSeconds: 3600, version: 2, blocks: 1, signed: true }, signatureProbe: behaviorFresh }));
+  assert.equal(stale.state, 'stale');
+  assert.match(stale.note, /历史\/缓存签名|复签/);
+  assert.match(stale.note, /3600 秒/);
+  // 3) 时间戳正常时：行为验真通过 → fresh；篡改被接受 / 回放被拒 → stale
+  const fresh = signatureState(T({ thinkingProbe: { forged: false, stale: false, fresh: true, ageSeconds: 12, blocks: 1, signed: true }, signatureProbe: behaviorFresh }));
+  assert.deepEqual([fresh.state, fresh.note], ['fresh', '']);
+  assert.equal(signatureState(T({ signatureProbe: behaviorTamper })).state, 'stale');
+  assert.match(signatureState(T({ signatureProbe: behaviorReplay })).note, /原样带回的签名被拒绝/);
+  // 4) signatureProbe.problem（如复签 / 本地伪造）优先于行为结果
+  const problem = signatureState(T({ thinkingProbe: { forged: false, stale: false, blocks: 1, signed: true }, signatureProbe: { replay: null, tamper: null, problem: '不同的请求返回了一模一样的签名（复签）' } }));
+  assert.deepEqual([problem.state, problem.note], ['stale', '不同的请求返回了一模一样的签名（复签）']);
+  // 5) 没做行为验真：有签名但只做了静态检查 → 不定；没有签名 → stale
+  const onlyFresh = signatureState(T({ thinkingProbe: { forged: false, stale: false, fresh: true, blocks: 1, signed: true } }));
+  assert.equal(onlyFresh.state, 'unknown');
+  assert.match(onlyFresh.note, /回放\/篡改验真/);
+  assert.equal(signatureState(T({ thinkingProbe: { forged: false, stale: false, blocks: 1, signed: false } })).state, 'stale');
+  assert.match(signatureState(T({})).note, /快速体检不做签名验真/);
+});
+
+// ── 报告级：所有厂商 / 所有套餐顶层 channel 非空，专用通道优先于 generic ──────────
+
+describe('所有厂商 / 所有套餐的报告顶层 channel', () => {
+  let mock;
+  before(async () => {
+    mock = await startMockRelay();
+  });
+  after(async () => {
+    await mock.close();
+  });
+  const audit = (model, suite, groups = ['connect']) => runAudit({ baseUrl: mock.url('honest'), apiKey: 'mock-key', model, suite, groups, allowPrivate: true, oracle: true, concurrency: 6 });
+  const models = ['claude-opus-5-5', 'gpt-5.5', 'deepseek-v4-flash', 'kimi-k2.5', 'gemini-3.5-flash'];
+
+  it('quick：claude→claude，gpt→gpt（官方），deepseek/kimi/gemini→generic 兜底', async () => {
+    const expected = { 'claude-opus-5-5': 'claude', 'gpt-5.5': 'gpt', 'deepseek-v4-flash': 'generic', 'kimi-k2.5': 'generic', 'gemini-3.5-flash': 'generic' };
+    for (const model of models) {
+      const r = await audit(model, 'quick');
+      assert.equal(r.status, 'done', model);
+      assert.ok(r.channel && r.channel.kind && r.channel.key && r.channel.label && r.channel.short && r.channel.tone, `${model} 顶层 channel 不完整：${JSON.stringify(r.channel)}`);
+      assert.equal(r.channel.kind, expected[model], `${model} quick 顶层渠道`);
+      const chProbes = r.probes.filter((p) => p.channel);
+      assert.ok(chProbes.length >= 1, model);
+      // generic 只兜底，不抢专用渠道
+      if (expected[model] !== 'generic') assert.notEqual(r.channel.kind, 'generic');
+    }
+  });
+
+  it('standard / deep：专用探针（claude/deepseek/gpt/kimi）优先于 generic，generic 始终在列', async () => {
+    const expected = { 'claude-opus-5-5': 'claude', 'gpt-5.5': 'gpt', 'deepseek-v4-flash': 'deepseek', 'kimi-k2.5': 'kimi', 'gemini-3.5-flash': 'generic' };
+    for (const suite of ['standard', 'deep']) {
+      for (const model of models) {
+        const r = await audit(model, suite);
+        assert.equal(r.status, 'done', `${suite}/${model}`);
+        assert.ok(r.channel && r.channel.key && r.channel.label && r.channel.short, `${suite}/${model} 顶层 channel 不完整`);
+        const generic = r.probes.find((p) => p.id === 'channel.generic');
+        assert.ok(generic?.channel, `${suite}/${model} 缺少 generic 兜底`);
+        assert.equal(r.channel.kind, expected[model], `${suite}/${model} 顶层渠道`);
+        // 有专用探针的厂商，顶层 channel 必须来自专用探针，不能被 generic 覆盖
+        if (expected[model] !== 'generic') assert.notEqual(r.channel.kind, 'generic', `${suite}/${model} 专用渠道应优先`);
+      }
+    }
+  });
+
+  it('没有选中任何渠道探针时（只选别的维度），runner 的 generic 兜底仍产出顶层 channel', async () => {
+    const r = await audit('gpt-5.5', 'quick', ['security']);
+    assert.equal(r.status, 'done');
+    assert.ok(!r.probes.some((p) => p.channel), '这个维度下不应有渠道探针');
+    assert.ok(r.channel, '兜底 channel 不能为空');
+    assert.deepEqual([r.channel.kind, r.channel.key], ['generic', 'generic']);
+    assert.match(r.channel.label, /OpenAI 兼容通道（未做原厂鉴定）/);
+  });
+
+  it('预检失败的报告：顶层 channel 也非空，如实写无法判定', async () => {
+    const r = await runAudit({ baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'k', model: 'gpt-5.5', suite: 'quick', allowPrivate: true, timeoutSec: 3 });
+    assert.equal(r.status, 'failed');
+    assert.ok(r.channel, '失败报告也要带 channel');
+    assert.deepEqual([r.channel.kind, r.channel.key, r.channel.label, r.channel.tone], ['generic', 'generic', '无法判定（未取得协议与响应特征）', 'muted']);
+  });
+
+  it('每个套餐都选中了 generic，并且 quick 不跑较重的 Kimi KVV', () => {
+    // 套餐规模：quick 25 / standard 58 / deep 63（quick 新增 channel.gpt + channel.generic；standard/deep 再加 channel.kimi）
+    assert.deepEqual([selectProbes('quick').length, selectProbes('standard').length, selectProbes('deep').length], [25, 58, 63]);
+    const all = selectProbes('deep');
+    for (const suite of ['quick', 'standard', 'deep']) {
+      const ids = selectProbes(suite).map((p) => p.id);
+      assert.ok(ids.includes('channel.generic'), suite);
+      assert.ok(ids.indexOf('channel.generic') > ids.indexOf('channel.gpt'), suite);
+    }
+    assert.equal(all.filter((p) => p.id.startsWith('channel.')).length, 5);
+    assert.ok(!selectProbes('quick').some((p) => p.id === 'channel.kimi'));
+    assert.ok(selectProbes('standard').some((p) => p.id === 'channel.kimi'));
+  });
 });

@@ -23,7 +23,7 @@ function avgRatio(probes) {
 }
 
 /** 索引条目的格式版本。字段有变化时加一：启动时版本不对的条目会按报告文件重新生成。 */
-const SUMMARY_V = 2;
+const SUMMARY_V = 3;
 
 /** 一次检测实际用掉的 token（输入 + 输出）；没有用量记录时为 null。 */
 function tokensOf(report) {
@@ -61,6 +61,8 @@ function summaryOf(report, meta, bytes) {
     // 渠道判定的结论（官方 API Key / ccmax / 第三方托管……）：全站报告的列表里要显示
     channel: report.channel ? { kind: report.channel.kind, key: report.channel.key, label: report.channel.label, short: report.channel.short, tone: report.channel.tone, confidence: report.channel.confidence } : null,
     demo: report.demo?.persona ?? null,
+    // 来源：'api' = 公共检测 API 提交的（不进全站报告，只有公共 API 能查），网页端提交的是 null
+    source: meta.source ?? null,
     public: Boolean(meta.public),
     locked: Boolean(meta.locked),
     ownerHash: meta.ownerHash ?? null,
@@ -178,8 +180,17 @@ export class ReportStore {
     await this.flush();
   }
 
-  async save(report, { ownerHash = null, isPublic = false } = {}) {
-    const meta = { ownerHash, public: Boolean(isPublic), expiresAt: new Date(Date.now() + this.ttlMs).toISOString() };
+  /**
+   * 保存一份报告。
+   * @param {object} report
+   * @param {{ownerHash?: string|null, isPublic?: boolean, source?: string|null, ttlDays?: number|null}} [opts]
+   *   source：'api' 表示公共检测 API 提交的（记进 meta，重启后公共 API 靠它认出自己的报告）；
+   *   ttlDays：单独指定保留天数（公共 API 固定 30 天）；不给就按站点的 reportTtlDays。
+   */
+  async save(report, { ownerHash = null, isPublic = false, source = null, ttlDays = null } = {}) {
+    const days = Number.isFinite(ttlDays) && ttlDays > 0 ? ttlDays : null;
+    const meta = { ownerHash, public: Boolean(isPublic), expiresAt: new Date(Date.now() + (days != null ? days * 86_400_000 : this.ttlMs)).toISOString() };
+    if (source) meta.source = String(source);
     const text = JSON.stringify({ meta, report });
     const file = this.fileOf(report.id);
     await writeFile(`${file}.tmp`, text, { mode: 0o600 });
@@ -264,7 +275,8 @@ export class ReportStore {
   publicSummaries() {
     const now = Date.now();
     return [...this.index.values()]
-      .filter((s) => s.public && s.status === 'done' && !s.demo && s.suite !== 'draw' && typeof s.total === 'number' && Date.parse(s.expiresAt) >= now)
+      // 公共 API 提交的检测只给调用方看，永远不进全站报告（即使有人手动改了 meta.public 也不公开）
+      .filter((s) => s.public && s.source !== 'api' && s.status === 'done' && !s.demo && s.suite !== 'draw' && typeof s.total === 'number' && Date.parse(s.expiresAt) >= now)
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
   }
 

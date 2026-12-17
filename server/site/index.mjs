@@ -8,6 +8,7 @@ import { layout, TOPICS } from './layout.mjs';
 import { icon } from './icons.mjs';
 import { homePage } from './home.mjs';
 import { TOPIC_BUILDERS } from './topics.mjs';
+import { changelogPage } from './changelog.mjs';
 
 const HTML = 'text/html; charset=utf-8';
 
@@ -31,6 +32,7 @@ export function createSite({ meta, siteName, webDir, tricks, personas, publicFee
     const build = TOPIC_BUILDERS[t.slug];
     if (build) builders.set(t.slug, (site) => ({ ...build({ meta, site, tricks, personas }), app: false, current: t.slug }));
   }
+  builders.set('changelog', (site) => ({ ...changelogPage({ site }), app: false, current: 'changelog' }));
   // 站点地址在没有配置 PUBLIC_URL 时来自请求头（已按白名单校验）：缓存条目数设上限，免得被撑大
   const cache = new Map();
   const remember = (key, make) => {

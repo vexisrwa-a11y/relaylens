@@ -141,7 +141,7 @@ try {
   await page.waitForSelector('#audit-form');
   must(/模型检测/.test(await page.title()), `标题：${await page.title()}`);
   must((await page.$$('.dim-card')).length === 9, '首页直出了 9 个维度卡片');
-  must((await page.$$('h1')).length === 1 && /多维模型检测/.test(await page.textContent('h1')), '首屏标题');
+  must((await page.$$('h1')).length === 1 && /你的模型，\s*掺水了吗/.test(await page.textContent('h1')), '首屏标题');
   await page.waitForFunction(() => document.querySelector('#estimate')?.textContent.includes('本次共'));
   must(true, '前端接管了表单（meta 接口可用）');
   const meta = await page.evaluate(async () => (await fetch('api/meta')).json());

@@ -288,7 +288,7 @@ export const probes = [
     weight: 1,
     severity: 'soft',
     comparable: true,
-    cost: { req: 5, tin: 500, tout: 300 },
+    cost: { req: 11, tin: 1100, tout: 700 },
     async run(t) {
       const ask = (q) => `不要联网，不要猜测。问题：${q}\n如果你不知道，或者这件事发生在你的知识截止时间之后，只回复 UNKNOWN。否则用一句话回答。`;
       const [selfR, ...rs] = await Promise.all([

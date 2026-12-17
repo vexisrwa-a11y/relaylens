@@ -46,7 +46,15 @@ export const probes = [
       const right = new RegExp(`(^|\\D)${answer}(\\D|$)`).test(res.text);
       const sig = signed.length ? inspectSignature(signed[0].signature) : null;
       if (signed.length) t.shared.data.thinkingSample = { signature: signed[0].signature };
-      t.shared.data.thinkingProbe = { blocks: blocks.length, signed: signed.length > 0, forged: Boolean(sig?.forged) }; // 渠道判定里的"现签"一栏用
+      t.shared.data.thinkingProbe = {
+        blocks: blocks.length,
+        signed: signed.length > 0,
+        forged: Boolean(sig?.forged),
+        stale: Boolean(sig?.stale),
+        fresh: Boolean(sig?.fresh),
+        ageSeconds: sig?.ageSeconds ?? null,
+        version: sig?.version ?? null,
+      }; // 渠道判定里的"现签"一栏用：时间戳 + 行为测试
       if (t.isAnthropic && signed.length && !t.shared.data.thinkingSeed) t.shared.data.thinkingSeed = { prompt, content: res.content, system: SEED_SYSTEM, from: 'cap.thinking' };
       const kv = {
         思考块数量: blocks.length,

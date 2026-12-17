@@ -88,18 +88,61 @@ const readText = (file) =>
         fr.readAsText(file);
       });
 
-export async function verifyPage(view) {
+export async function verifyPage(view, alive, query) {
+  // `#/verify?id=<id>&sig=<mac>`：证书二维码 / 验真链接打开时带参数，自动调用验真接口，不用上传文件。
+  // 没有参数时保持原来的"上传报告 JSON"流程。
+  const q = query || {};
+  const autoId = typeof q.id === 'string' ? q.id.trim() : '';
+  const autoSig = typeof q.sig === 'string' ? q.sig.trim() : '';
+  const auto = autoId ? { id: autoId, sig: autoSig } : null;
   view.innerHTML = String(html`<header class="pg-head"><p class="eyebrow">防篡改</p><h1 class="h1">验真中心</h1></header>
+${auto ? html`<section class="card" id="v-auto">
+<h2>证书核验</h2>
+<p>正在核对这份证书对应的报告记录与签章。报告编号和签章来自链接或二维码，不需要上传文件。</p>
+<div id="v-auto-result" aria-live="polite"><p class="muted">正在核验…</p></div>
+</section>` : ''}
 <section class="card">
+<h2>${auto ? '上传报告文件验真' : '报告文件验真'}</h2>
 <p>每份报告出具时，检测站都用自己的密钥对结论、总分和每一项的状态做了签名（封印）。收到别人发来的报告时，把它的 <strong>JSON 版</strong>传到这里，可以确认分数和结论有没有被改过。</p>
 <label class="filepick" for="v-file"><input class="offscreen" id="v-file" type="file" accept="application/json,.json"><span class="feat-ico">${icon('seal')}</span>
 <span class="filepick-text"><strong>选择报告的 JSON 文件</strong><span id="v-name">在报告页点"下载 JSON"得到的文件，也可以直接拖到这里</span></span><span class="btn">选择文件</span></label>
 <div id="v-result" aria-live="polite"></div>
 <p class="muted">封印只能说明"这份报告确实出自本站且没有被改动"，不能说明被测的中转站现在还是这个表现。截图和 HTML 版无法验真，请向对方要 JSON 版，或直接要报告链接。</p></section>`);
   const out = view.querySelector('#v-result');
-  const show = (tone, title, lines) => {
-    out.innerHTML = String(html`<div class="verify tone-${tone}"><p class="verdict-label"><span class="chip-ico" aria-hidden="true">${tone === 'ok' ? '✓' : '✕'}</span>${title}</p>${lines.map((l) => html`<p>${l}</p>`)}</div>`);
+  const show = (el, tone, title, lines) => {
+    el.innerHTML = String(html`<div class="verify tone-${tone}"><p class="verdict-label"><span class="chip-ico" aria-hidden="true">${tone === 'ok' ? '✓' : '✕'}</span>${title}</p>${lines.map((l) => html`<p>${l}</p>`)}</div>`);
   };
+  // 证书链接自动核验：只展示结果，不写任何文件；失败（404/409/410/400）时把服务端的说明显示出来
+  const autoOut = view.querySelector('#v-auto-result');
+  if (auto && autoOut) {
+    const linkId = /^[a-f0-9]{24}$/.test(auto.id) ? auto.id : '';
+    const withLinks = (el) => {
+      if (linkId) el.insertAdjacentHTML('beforeend', String(html`<p><a href="#/r/${linkId}">查看这份报告</a> · <a href="#/verify">换一份报告验真</a></p>`));
+    };
+    try {
+      const r = await api(`verify/${encodeURIComponent(auto.id)}${auto.sig ? `?sig=${encodeURIComponent(auto.sig)}` : ''}`);
+      if (alive && !alive()) return undefined;
+      const s = r.summary || {};
+      if (r.valid) {
+        show(autoOut, 'ok', '证书有效', [
+          r.reason,
+          `证书编号：${r.cert_no ?? '—'} · 模型 ${s.model ?? '—'} · ${s.score ?? '—'} 分 · ${s.label ?? '—'}`,
+          `检测于 ${fmtTime(s.createdAt)}${r.sig_matches === true ? ' · 签章一致' : ''}`,
+        ]);
+      } else {
+        const lines = [r.reason];
+        if (r.sig_matches === false) lines.push('链接里的签章与本站记录不一致：请向对方确认链接或二维码有没有被替换。');
+        else if (r.summary) lines.push(`本站记录：${s.model ?? '—'} · ${s.score ?? '—'} 分 · ${s.label ?? '—'} · 检测于 ${fmtTime(s.createdAt)}`);
+        if (r.cert_no) lines.push(`证书编号：${r.cert_no}`);
+        show(autoOut, 'bad', '证书校验未通过', lines);
+      }
+      withLinks(autoOut);
+    } catch (err) {
+      if (alive && !alive()) return undefined;
+      show(autoOut, 'bad', '校验失败', [err && err.message ? err.message : '连不上检测站，请稍后重试。']);
+      withLinks(autoOut);
+    }
+  }
   const input = view.querySelector('#v-file');
   const pick = view.querySelector('.filepick');
   // 拖放：把文件拖到选择框上也可以
@@ -117,20 +160,20 @@ export async function verifyPage(view) {
       report = JSON.parse(await readText(file));
       if (!report || typeof report !== 'object' || !report.id) throw new Error('这个文件不是检测报告的 JSON。');
     } catch (err) {
-      return show('bad', '无法读取这个文件', [err instanceof SyntaxError ? '文件内容不是合法的 JSON。' : err.message]);
+      return show(out, 'bad', '无法读取这个文件', [err instanceof SyntaxError ? '文件内容不是合法的 JSON。' : err.message]);
     }
     try {
       const r = await api('verify', { method: 'POST', body: sealedFields(report) });
       if (r.valid) {
-        return show('ok', '封印有效', [
+        return show(out, 'ok', '封印有效', [
           r.reason,
           `文件里记录的结论：${report.target?.host || (report.redacted ? '接口地址已隐藏' : '—')} · ${report.target?.model ?? '—'} · ${report.score?.total ?? '—'} 分 · ${report.verdict?.label ?? '—'} · 检测于 ${fmtTime(report.createdAt)}`,
           r.stored ? '本站仍保存着这份报告的原件。' : '本站已不再保存这份报告的原件（已过期或被删除），但封印本身仍然可以验证。',
         ]);
       }
-      return show('bad', '封印无效', [r.reason, '不要相信这份文件里的分数和结论。']);
+      return show(out, 'bad', '封印无效', [r.reason, '不要相信这份文件里的分数和结论。']);
     } catch (err) {
-      return show('bad', '校验失败', [err.message]);
+      return show(out, 'bad', '校验失败', [err.message]);
     }
   }
   return undefined;

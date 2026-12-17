@@ -8,6 +8,7 @@ import { reportsPage } from './page-reports.mjs';
 import { adminPage } from './page-admin.mjs';
 import { drawPage } from './page-draw.mjs';
 import { docsPage } from './page-docs.mjs';
+import { apiPage } from './page-api.mjs';
 import { tokenOf } from './local.mjs';
 
 const view = document.getElementById('view');
@@ -30,17 +31,43 @@ const ROUTES = [
   { re: /^\/admin$/, nav: '', page: adminPage, title: '公开报告管理' },
   { re: /^\/verify$/, nav: 'verify', page: verifyPage, title: '验真中心' },
   { re: /^\/docs$/, nav: 'docs', page: docsPage, title: '评分标准' },
+  // 接口文档（公共 API / 单问单答 / 证书验真）。/docs 会 301 到这里。
+  { re: /^\/api$/, nav: 'api', page: apiPage, title: '接口文档' },
 ];
 
 let dispose = null;
 let seq = 0;
 let started = false;
 
+/** 把 hash 里的查询串（`#/verify?id=…&sig=…`）解析成对象；解析不了的片段按原文保留。 */
+function parseQuery(q) {
+  const out = {};
+  if (!q) return out;
+  for (const part of q.split('&')) {
+    if (!part) continue;
+    const i = part.indexOf('=');
+    let k = i < 0 ? part : part.slice(0, i);
+    let v = i < 0 ? '' : part.slice(i + 1);
+    try {
+      k = decodeURIComponent(k.replace(/\+/g, ' '));
+      v = decodeURIComponent(v.replace(/\+/g, ' '));
+    } catch {
+      /* 保留原文 */
+    }
+    if (k && !Object.prototype.hasOwnProperty.call(out, k)) out[k] = v;
+  }
+  return out;
+}
+
 async function route() {
   const raw = location.hash || '#/';
+  // hash 里可能带查询串：`#/verify?id=…&sig=…`。路由只匹配 ? 之前的部分，查询串单独解析后交给页面
+  const qAt = raw.indexOf('?');
+  const rawPath = qAt === -1 ? raw : raw.slice(0, qAt);
+  const query = parseQuery(qAt === -1 ? '' : raw.slice(qAt + 1));
   // 不是路由的 #（如专题页链过来的 #start）：按首页处理，渲染完滚到那个位置
-  const anchor = raw.startsWith('#/') ? null : raw.slice(1);
-  const path = anchor === null ? raw.slice(1) : '/';
+  const anchor = rawPath.startsWith('#/') ? null : rawPath.slice(1);
+  const path = anchor === null ? rawPath.slice(1) : '/';
   const first = !started;
   started = true;
   const mine = ++seq;
@@ -59,6 +86,12 @@ async function route() {
     if (nav && a.dataset.nav === nav) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   }
+  // 顶栏的"新建检测 / 全站报告 / 接口文档"标出当前所在栏目；其它页面都不标
+  const topNav = { '/': 'new', '/reports': 'reports', '/feed': 'reports', '/api': 'api' }[path] ?? null;
+  for (const a of document.querySelectorAll('.top-tabs a')) {
+    if (topNav && a.dataset.top === topNav) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  }
   document.title = path === '/' ? HOME_TITLE : `${hit?.r.title ?? '页面不存在'} · ${SITE}`;
   const topTitle = document.getElementById('top-title');
   if (topTitle) topTitle.textContent = hit?.r.title ?? '页面不存在';
@@ -73,7 +106,8 @@ async function route() {
     return;
   }
   try {
-    const d = await hit.r.page(view, ...hit.m.slice(1), alive);
+    // query 作为最后一个参数传给页面（不影响只收 view / id / alive 的既有页面）
+    const d = await hit.r.page(view, ...hit.m.slice(1), alive, query);
     if (!alive()) return void d?.();
     dispose = d ?? null;
     if (anchor) jump(document.getElementById(anchor), false);

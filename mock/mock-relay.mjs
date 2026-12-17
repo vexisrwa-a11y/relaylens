@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { parseAnthropic, parseChat, parseResponses, parseGemini } from './parse.mjs';
 import { FORMATS, sseLine, rid } from './format.mjs';
 import { generate, inputTokens } from './brain.mjs';
-import { validateAnthropic, validateBasic } from './validate.mjs';
+import { validateAnthropic, validateBasic, validateResponses } from './validate.mjs';
 
 export const PERSONAS = {
   honest: '诚实站：行为尽量贴近官方后端',
@@ -157,7 +157,12 @@ async function handle(req, res, opts, cache) {
   const lax = flags.lax || flags.converter || flags.downgrade || flags.kiro;
   if (counting && lax) return send(404, { error: { message: 'Invalid URL (POST /v1/messages/count_tokens)', type: 'invalid_request_error' } });
   if (!lax) {
-    const err = protocol === 'anthropic' ? validateAnthropic(counting ? { ...body, max_tokens: 1 } : body, req.headers) : validateBasic(N);
+    const err =
+      protocol === 'anthropic'
+        ? validateAnthropic(counting ? { ...body, max_tokens: 1 } : body, req.headers)
+        : protocol === 'openai-responses'
+          ? (validateBasic(N) ?? validateResponses(body))
+          : validateBasic(N);
     if (err) return fail(protocol, err);
   } else if (!N.messages.length || !N.model) {
     return fail(protocol, { status: 400, type: 'invalid_request_error', message: 'messages is required' });

@@ -20,6 +20,7 @@ import { PERSONAS, startMockRelay } from '../mock/mock-relay.mjs';
 import { createSite } from './site/index.mjs';
 import { publicRow, publishBlock, loadAdminKey, adminTokenOk, isOfficialHost } from './public-feed.mjs';
 import { redactReport, maskHosts } from './redact.mjs';
+import { createPublicApi } from './api-v1.mjs';
 
 const HOUR = 3_600_000;
 const TONES = ['ok', 'warn', 'bad', 'muted'];
@@ -162,10 +163,17 @@ export function createApp(config) {
     return `${proto}://${host}${prefix}`;
   }
 
+  // 公共检测 API（/api/v1）、单问单答（/api/ask）、证书验真（GET /api/verify/:id）
+  const publicApi = createPublicApi({ config, store, jobs, sealKey, limiter, siteUrlOf });
+
   async function api(req, res, url, ip) {
     const seg = url.pathname.split('/').filter(Boolean).slice(1);
     const m = req.method;
     limit('api', ip, 600, 60_000);
+
+    // 公共 API / 单问单答 / 验真：不归这里管的路径返回 false，继续走下面的站内接口
+    const pubHandled = await publicApi.handle(req, res, url, ip, seg, m);
+    if (pubHandled !== false) return pubHandled;
 
     if (seg[0] === 'meta' && m === 'GET') return sendJson(res, 200, { ...meta, load: jobs.stats() });
 
@@ -182,7 +190,8 @@ export function createApp(config) {
 
     if (seg[0] === 'jobs') {
       if (seg.length === 1 && m === 'POST') {
-        const input = parseJobInput(await readJson(req), { allowPrivate: config.allowPrivate, demoPersonas: personas });
+        // 网页端提交不允许自称公共 API 来源：source='api' 只由 /api/v1/audits 设置
+        const input = parseJobInput({ ...(await readJson(req)), api: false }, { allowPrivate: config.allowPrivate, demoPersonas: personas });
         // 被并发上限挡回去的提交不应该消耗每小时的配额
         jobs.precheck(ip);
         limit(input.demo ? 'demo' : 'job', ip, input.demo ? config.jobsPerHour * 2 : config.jobsPerHour, HOUR);
@@ -218,7 +227,8 @@ export function createApp(config) {
       if (seg.length === 2 && m === 'GET') {
         const doc = await loadReport(id);
         const owner = isOwner(req, doc.meta.ownerHash);
-        return sendJson(res, 200, { report: owner ? doc.report : redactReport(doc.report, sealKey), owner, public: Boolean(doc.meta.public), locked: Boolean(doc.meta.locked), expiresAt: doc.meta.expiresAt });
+        // cert：证书编号、签发时间、验真链接、签章（报告封印的 mac）和签发方。没跑完（或没有封印）时为 null
+        return sendJson(res, 200, { report: owner ? doc.report : redactReport(doc.report, sealKey), owner, public: Boolean(doc.meta.public), locked: Boolean(doc.meta.locked), expiresAt: doc.meta.expiresAt, cert: publicApi.certFor(req, doc) });
       }
       if (seg.length === 2 && m === 'DELETE') {
         const doc = await loadReport(id);
@@ -233,6 +243,7 @@ export function createApp(config) {
         const want = body.public === true;
         const locked = '这份报告已被管理员从公开列表里撤下，不能重新公开。';
         if (want) {
+          if (doc.meta.source === 'api') throw new Problem(403, '公共 API 提交的检测不会进入全站报告。');
           if (!config.publicFeed) throw new Problem(403, '这个检测站没有开启公开列表。');
           if (doc.meta.locked) throw new Problem(403, locked);
           const why = publishBlock(doc.report);
@@ -355,6 +366,12 @@ export function createApp(config) {
     const ip = ipKey(clientIp(req, config.trustProxy));
     if (url.pathname === '/healthz') return sendJson(res, 200, { ok: true, version: VERSION, ...jobs.stats(), ...store.stats() });
     if (url.pathname.startsWith('/api/')) return api(req, res, url, ip);
+    // /docs 直接转到前端的接口文档页（子路径部署也用相对地址；带结尾斜杠时回退一级）
+    if (url.pathname === '/docs' || url.pathname === '/docs/') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') throw new Problem(405, '不支持这个请求方法');
+      res.writeHead(301, { Location: url.pathname === '/docs/' ? '../#/api' : './#/api', 'Cache-Control': 'public, max-age=3600', 'Content-Length': 0 });
+      return res.end();
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new Problem(405, '不支持这个请求方法');
     const page = site.respond(url.pathname, siteUrlOf(req));
     if (page) return sendPage(req, res, page);
@@ -384,7 +401,7 @@ export function createApp(config) {
       .finally(() => {
         // 只记方法、路径和状态；不记查询串和请求体（里面可能有密钥）
         const p = (req.url ?? '').split('?')[0];
-        const quiet = req.method === 'GET' && res.statusCode < 400 && (/^\/api\/jobs\//.test(p) || !p.startsWith('/api/'));
+        const quiet = req.method === 'GET' && res.statusCode < 400 && (/^\/api\/jobs\//.test(p) || /^\/api\/v1\/audits\//.test(p) || /^\/api\/verify\//.test(p) || !p.startsWith('/api/'));
         if (!quiet) console.log(`[http] ${req.method} ${p} ${res.statusCode} ${Date.now() - t0}ms`);
       });
   });

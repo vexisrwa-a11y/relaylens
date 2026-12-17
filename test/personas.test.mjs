@@ -54,7 +54,7 @@ describe('诚实的中转站', () => {
     assert.deepEqual([r.target.protocol, r.score.total, r.verdict.level], ['openai-chat', 100, 'trusted']);
     const ch = r.probes.find((p) => p.id === 'channel.deepseek');
     assert.deepEqual([ch.status, ch.channel.key, ch.channel.confidence], ['pass', 'official', 'high']);
-    assert.deepEqual(ch.channel.rows.map((x) => [x.label, x.value]), [['官方 Key', '是'], ['缓存字段', '有'], ['缓存命中', '命中'], ['响应 ID', 'UUID'], ['思考字段', 'reasoning_content']]);
+    assert.deepEqual(ch.channel.rows.map((x) => [x.label, x.value]), [['官方 Key', '是'], ['缓存字段', '有'], ['缓存命中', '命中'], ['响应 ID', 'UUID'], ['思考字段', 'reasoning_content'], ['Logprobs', '无'], ['参数严格', '否'], ['SSE 原生', '是']]);
     assert.deepEqual([r.channel.kind, r.channel.key], ['deepseek', 'official']);
     assert.equal(r.probes.find((p) => p.id === 'channel.claude').status, 'skip');
   });
@@ -123,7 +123,7 @@ describe('作弊的中转站', { concurrency: 3 }, () => {
     const r = await audit('ds-proxy', { model: 'deepseek-v4-flash' });
     const ch = r.probes.find((p) => p.id === 'channel.deepseek');
     assert.deepEqual([ch.status, ch.channel.key], ['warn', 'thirdparty']);
-    assert.deepEqual(ch.channel.rows.map((x) => x.value), ['否', '无', '未命中', 'chatcmpl-…', '混在正文里']);
+    assert.deepEqual(ch.channel.rows.map((x) => x.value), ['否', '无', '未命中', 'chatcmpl-…', '混在正文里', '无', '否', '否']);
     assert.equal(r.verdict.level, 'caution');
   });
 
@@ -229,10 +229,10 @@ describe('绘图对比（实验项）', () => {
     assert.equal(r.comparison, null);
   });
 
-  it('不进任何套餐：60 项检测和三个套餐的内容不变', async () => {
+  it('不进任何套餐：63 项检测和三个套餐的内容不变', async () => {
     const { selectProbes, estimateCost } = await import('../server/engine/runner.mjs');
     const { ALL_PROBES, LAB_PROBES } = await import('../server/probes/index.mjs');
-    assert.deepEqual([ALL_PROBES.length, LAB_PROBES.length], [60, 2]);
+    assert.deepEqual([ALL_PROBES.length, LAB_PROBES.length], [63, 2]);
     for (const suite of ['quick', 'standard', 'deep']) assert.ok(!selectProbes(suite).some((d) => d.group === 'draw'), suite);
     assert.deepEqual(selectProbes('draw').map((d) => d.id), ['draw.static', 'draw.motion']);
     assert.deepEqual(selectProbes('draw', null, ['draw.static']).map((d) => d.id), ['draw.static']);

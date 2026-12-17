@@ -1,7 +1,7 @@
 // 检测维度、套餐与结论等级的定义。前端的展示文案也从这里取，保证两边一致。
 
-export const VERSION = '0.3.0';
-export const SCORING_VERSION = '2026-12-08-v1';
+export const VERSION = '0.4.0';
+export const SCORING_VERSION = '2026-12-17-v2';
 
 /** 维度。weight 是该维度在总分里的权重（只在"有已判定探针"的维度之间归一化）。 */
 export const DIMENSIONS = [

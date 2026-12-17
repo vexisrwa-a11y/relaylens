@@ -247,15 +247,30 @@ export const DEEPSEEK_CHANNELS = {
   unknown: { label: '无法判定', short: '无法判定', tone: 'muted', summary: '这条线路没有透出足够的特征，无法判定上游是不是 DeepSeek 官方接口。' },
 };
 
+// [头名匹配, 平台名, 归类]：归类用于区分"云厂商托管（Azure）"和普通第三方中转。
 const THIRD_PARTY_HEADERS = [
-  [/^x-siliconcloud-|^x-siliconflow-/, '硅基流动'],
-  [/^x-tt-logid$|^x-tt-trace/, '火山引擎'],
-  [/^x-dashscope-|^x-acs-/, '阿里云百炼'],
-  [/^apim-request-id$|^x-ms-region$|^azureml-/, 'Azure'],
-  [/^x-openrouter-|^x-or-/, 'OpenRouter'],
-  [/^x-fireworks-|^fireworks-/, 'Fireworks'],
-  [/^x-together-|^x-groq-/, '海外推理平台'],
+  [/^x-siliconcloud-|^x-siliconflow-/, '硅基流动', 'thirdparty'],
+  [/^x-tt-logid$|^x-tt-trace/, '火山引擎', 'thirdparty'],
+  [/^x-dashscope-|^x-acs-/, '阿里云百炼', 'thirdparty'],
+  [/^apim-request-id$|^x-ms-region$|^x-ms-request-id$|^azureml-|^x-azure-/, 'Azure', 'azure'],
+  [/^x-openrouter-|^x-or-/, 'OpenRouter', 'thirdparty'],
+  [/^x-fireworks-|^fireworks-/, 'Fireworks', 'thirdparty'],
+  [/^x-together-|^x-groq-/, '海外推理平台', 'thirdparty'],
+  [/^x-oneapi-|^x-new-api-|^x-litellm-|^x-vercel-|^x-kong-|^x-envoy-|^cf-ray$/, '网关 / 反向代理', 'thirdparty'],
 ];
+
+/**
+ * 从响应头名里找第三方平台特征。返回 null 表示没发现。
+ * @returns {{name: string, header: string, kind: 'azure'|'thirdparty'}|null}
+ */
+export function detectThirdPartyHeaders(headers) {
+  const hs = uniq((headers ?? []).map((h) => String(h).toLowerCase()));
+  for (const [re, name, kind] of THIRD_PARTY_HEADERS) {
+    const hit = hs.find((h) => re.test(h));
+    if (hit) return { name, header: hit, kind };
+  }
+  return null;
+}
 
 /**
  * @typedef {object} DeepSeekFacts
@@ -340,9 +355,34 @@ export function judgeDeepSeek(f) {
   if ((f.jsonKeys ?? []).includes('provider')) note('响应里带有 provider 字段：请求经过了聚合平台。', -4);
   if (/model not exist|authentication fails|insufficient balance/i.test((f.errors ?? []).join('\n'))) note('报错文案是 DeepSeek 官方接口的原话。', 1);
 
+  // ── 升级项：logprobs 透传、非法参数严格性、SSE 原生帧、工具调用 ID ──
+  const lp = f.logprobs ?? { state: 'unknown' };
+  const strict = f.paramStrictness ?? { state: 'unknown' };
+  const sse = f.sse ?? { state: 'unknown' };
+  if (lp.state === 'present') note(`logprobs 原样透传（${lp.detail ?? `${lp.tokens ?? '若干'} tokens`}）：官方接口支持并返回对数概率。`, 2);
+  else if (lp.state === 'absent') note(`请求 logprobs 后返回的 logprobs 为 null/空：没有透出原生对数概率（逆向或第三方实现常见），这一项扣分较轻。`, -1);
+  else if (lp.state === 'invalid') note(`返回的 logprobs 结构或数学校验异常：${lp.detail ?? '疑似伪造或改写'}。`, -1.5);
+  else if (lp.state === 'unsupported') note(`上游拒绝了 logprobs 参数（${lp.detail ?? 'HTTP 4xx'}），这一项不计分。`, 0);
+  if (strict.state === 'strict') note(`越界参数（${strict.detail ?? 'temperature / n 等'}）全部被 400/422 严格拒收：符合官方参数校验口径。`, 1.5);
+  else if (strict.state === 'lenient') note(`越界参数被 HTTP 200 放行（${strict.detail ?? '网关可能代管了采样参数'}）：官方接口会严格拒绝，作为参考项扣分。`, -1.5);
+  else if (strict.state === 'softland') note(`越界参数返回了 HTTP 200 软着陆伪装（${strict.detail ?? 'badreq 标记'}）：疑似非官方协议适配层。`, -5.5);
+  else if (strict.state === 'partial') note(`越界参数只有部分被拒收（${strict.detail ?? ''}），参考项。`, 0);
+  if (sse.state === 'native') note('SSE 流式帧保留官方 prompt_cache_hit_tokens / prompt_cache_miss_tokens 字段并以 [DONE] 结束：原生流式结构。', 1.5);
+  else if (sse.state === 'missing') note(`SSE 流式帧缺少官方缓存字段或未以 [DONE] 正常结束：${sse.detail ?? ''}。`, -1);
+  const toolId = String(f.toolCallId ?? '');
+  if (toolId) {
+    if (/^call_00_(?:ET_)?(?=[A-Za-z0-9]{16,}$)(?=.*[a-z])(?=.*[A-Z])[A-Za-z0-9]+$/.test(toolId)) note(`工具调用 ID（${toolId.slice(0, 24)}…）符合官方 call_00_ + 大小写混合 Base62 规范。`, 1.5);
+    else note(`见过的工具调用 ID（${toolId.slice(0, 24)}…）不是官方 call_00_ 规范（参考项，不计分）。`, 0);
+  } else {
+    note('这次没有拿到可核验的工具调用 ID（参考项，不计分）。', 0);
+  }
+
   const key = score >= 3 ? 'official' : score <= -3 ? 'thirdparty' : 'unknown';
   const confidence = key === 'unknown' ? 'none' : Math.abs(score) >= 6 ? 'high' : 'medium';
   const def = DEEPSEEK_CHANNELS[key];
+  const lpRow = { present: ['有', 'ok'], absent: ['无', 'warn'], invalid: ['异常', 'bad'], unsupported: ['不支持', 'muted'], unknown: ['不定', 'muted'] }[lp.state] ?? ['不定', 'muted'];
+  const strictRow = { strict: ['是', 'ok'], lenient: ['否', 'warn'], softland: ['否（软着陆）', 'warn'], partial: ['部分', 'warn'], unknown: ['不定', 'muted'] }[strict.state] ?? ['不定', 'muted'];
+  const sseRow = { native: ['是', 'ok'], missing: ['否', 'warn'], unknown: ['不定', 'muted'] }[sse.state] ?? ['不定', 'muted'];
   const rows = [
     key === 'official'
       ? { key: 'official', label: '官方 Key', value: '是', tone: 'ok', note: '特征与 DeepSeek 官方接口一致' }
@@ -365,6 +405,554 @@ export function judgeDeepSeek(f) {
       tone: { field: 'ok', alt: 'warn', inline: 'bad', none: 'muted', unknown: 'muted' }[reasoning],
       note: reasoning === 'none' ? '该型号这次没有返回思考内容' : '官方接口用 reasoning_content 单独返回',
     },
+    { key: 'logprobs', label: 'Logprobs', value: lpRow[0], tone: lpRow[1], note: lp.state === 'present' ? '原生对数概率透传' : lp.detail || '官方接口支持 logprobs' },
+    { key: 'strict', label: '参数严格', value: strictRow[0], tone: strictRow[1], note: strict.detail || '越界参数应被 400 拒收' },
+    { key: 'sse', label: 'SSE 原生', value: sseRow[0], tone: sseRow[1], note: sse.detail || 'SSE 帧保留官方缓存字段' },
   ];
-  return { key, label: def.label, short: def.short, tone: def.tone, confidence, summary: def.summary, products: [], scores: { official: round1(score) }, evidence, rows };
+  const checks = [
+    { name: 'cache_fields', title: '原生缓存计费字段', pass: fields === 'both', skipped: fields === 'none', soft: false, detail: fields === 'both' ? 'prompt_cache_hit_tokens + prompt_cache_miss_tokens' : 'usage 缺少官方专有缓存字段' },
+    { name: 'logprobs', title: 'Logprobs 透传', pass: lp.state === 'present', skipped: ['unknown', 'unsupported'].includes(lp.state), soft: false, detail: lp.detail ?? '' },
+    { name: 'param_strictness', title: '非法参数校验', pass: strict.state === 'strict', skipped: strict.state === 'unknown', soft: false, detail: strict.detail ?? '' },
+    { name: 'sse_wire', title: 'SSE 原生流式帧', pass: sse.state === 'native', skipped: sse.state === 'unknown', soft: true, detail: sse.detail ?? '' },
+    { name: 'tool_call_id', title: '工具调用 ID 规范', pass: Boolean(toolId) && /^call_00_/.test(toolId), skipped: !toolId, soft: true, detail: toolId || '未拿到工具调用 ID' },
+  ];
+  // 第三方托管/自部署是合法渠道，只用 key='thirdparty' 归类为非官 Key（warn），不按 unofficial 重罚。
+  return { key, label: def.label, short: def.short, tone: def.tone, confidence, summary: def.summary, products: [], scores: { official: round1(score) }, evidence, rows, checks, status: key === 'official' ? 'official' : key === 'thirdparty' ? undefined : 'unknown' };
+}
+
+// ── OpenAI GPT / Responses ───────────────────────────────────────────────────
+//
+// 隔着中转站能核验的是"它是不是按 OpenAI 官方 Responses 协议在实现"：
+//   1) /v1/responses 的流式线协议（resp_ ID、object=response、usage、SSE 终态）；
+//   2) 非法 input content part 必须被 400/422 或流内错误拒绝（官方结构校验）；
+//   3) 非法 text.format.type / include 枚举必须被拒绝；
+//   4) 越界采样参数（temperature=99 / top_p=5）被 400 拒绝 = 1P API 直连；被剥离后 200 = Codex OAuth / 推理网关。
+// 三者全过且无软着陆、无第三方平台的，才给官方结论；带 Azure / OpenRouter / 网关头的，不标官方。
+
+export const GPT_SERVICE_TIERS = new Set(['auto', 'default', 'flex', 'scale', 'priority', 'fast', 'ultrafast']);
+
+const GPT_CLS = { official: '官方', thirdparty: '第三方中转', azure: 'Azure OpenAI', convert: '协议转换' };
+
+export const GPT_CHANNELS = {
+  official: { label: 'OpenAI 官方通道', short: '官方通道', tone: 'ok', summary: 'Responses 原生协议、结构严格性与参数透传均符合 OpenAI 官方接口特征。' },
+  azure: { label: 'Azure OpenAI', short: 'Azure', tone: 'warn', summary: '响应头带有 Azure OpenAI 的平台特征：上游是微软 Azure 托管的 OpenAI 模型，不是 OpenAI 官方直连 API Key。' },
+  thirdparty: { label: '第三方中转', short: '第三方', tone: 'warn', summary: '响应头带有第三方平台的特征：上游不是 OpenAI 官方直连，模型可能由第三方中转或聚合平台提供。' },
+  unofficial: { label: '非官方协议实现', short: '非官方', tone: 'warn', summary: '非法结构被 HTTP 200 放行（软着陆），或 Responses 协议校验未通过：不符合 OpenAI 官方协议实现，不能认定为官方 Key。' },
+  suspicious: { label: '疑似非官方', short: '疑似非官方', tone: 'warn', summary: '部分 Responses 协议校验未通过，存在协议改写或非官方适配层的迹象，不能认定为官方 Key。' },
+  convert: { label: '协议转换 / 兼容通道', short: '协议转换', tone: 'warn', summary: '上游未开放 /v1/responses 原生端点，只能判定为协议转换或兼容通道，无法确认是否为官方 Key。' },
+  unknown: { label: '无法判定', short: '无法判定', tone: 'muted', summary: '没有拿到足够的 Responses 协议特征，无法判定这条线路是不是 OpenAI 官方 Key。' },
+};
+
+/**
+ * @typedef {object} GPTFacts
+ * @property {{state: 'pass'|'fail'|'skip'|'unsupported', status?: number, detail?: string, inputTokens?: number, outputTokens?: number, id?: string}} wire
+ * @property {{state: 'pass'|'fail'|'softland'|'skip', status?: number, detail?: string}} input 非法 input content part 的结果（pass = 严格拒绝）
+ * @property {{state: 'pass'|'fail'|'softland'|'skip', status?: number, detail?: string}} protocol 非法 text.format / include 的结果（pass = 严格拒绝）
+ * @property {{state: 'rejected'|'stripped'|'skip'|'unknown', status?: number, detail?: string}} param 越界采样参数的结果
+ * @property {string[]} [headers] 见过的响应头名（小写）
+ * @property {string|null} [serviceTier]
+ * @property {boolean} [codexTurn]
+ * @property {{name: string, header: string, kind: 'azure'|'thirdparty'}|null} [thirdParty]
+ * @property {boolean} [responsesUnsupported]
+ */
+
+/** @param {GPTFacts} f */
+export function judgeGPT(f = {}) {
+  const wire = f.wire ?? { state: 'skip' };
+  const input = f.input ?? { state: 'skip' };
+  const proto = f.protocol ?? { state: 'skip' };
+  const param = f.param ?? { state: 'skip' };
+  const headers = uniq(f.headers ?? []);
+  const third = f.thirdParty ?? detectThirdPartyHeaders(headers);
+  const thirdName = third?.name ?? '第三方';
+  const thirdKind = third?.kind ?? 'thirdparty';
+  const codexTurn = Boolean(f.codexTurn) || headers.includes('x-codex-turn-state');
+  const serviceTier = f.serviceTier ?? null;
+  const inputTokens = typeof wire.inputTokens === 'number' ? wire.inputTokens : typeof f.inputTokens === 'number' ? f.inputTokens : null;
+  const responsesUnsupported = Boolean(f.responsesUnsupported) || wire.state === 'unsupported';
+  const evidence = [];
+  const score = { official: 0, thirdparty: 0, azure: 0, convert: 0 };
+  const add = (text, deltas = {}) => {
+    for (const [cls, delta] of Object.entries(deltas)) score[cls] = (score[cls] ?? 0) + delta;
+    evidence.push({ text, deltas: Object.entries(deltas).map(([cls, delta]) => ({ cls, label: GPT_CLS[cls] ?? cls, delta })) });
+  };
+
+  // ── 三项 Hard 校验 ──
+  let hardPassed = 0;
+  let hardTotal = 0;
+  if (['pass', 'fail'].includes(wire.state)) {
+    hardTotal++;
+    if (wire.state === 'pass') hardPassed++;
+  }
+  if (wire.state === 'pass') add(`Responses 原生协议校验通过：${wire.detail ?? 'SSE 正常结束，resp_ ID、object=response、usage 齐全'}。`, { official: 3 });
+  else if (wire.state === 'fail') add(`Responses 原生协议校验未通过：${wire.detail ?? '线协议特征不完整'}。`, { thirdparty: 3 });
+  else if (wire.state === 'unsupported') add('上游未开放 /v1/responses 端点（HTTP 404/405），无法完成 Responses 原生协议核验。', { convert: 3 });
+  else add(`Responses 原生协议未测出：${wire.detail ?? '上游暂不可用或受限'}。`);
+
+  let softland = false;
+  for (const [c, title, what] of [
+    [input, '输入结构校验', '非法 input content part（type=invalid_part_probe）'],
+    [proto, '协议枚举校验', '非法 text.format.type / include 枚举'],
+  ]) {
+    if (c.state === 'pass') {
+      hardTotal++;
+      hardPassed++;
+      add(`${title}通过：${what}被严格拒收（${c.detail ?? 'HTTP 400/422'}）。`, { official: 2 });
+    } else if (c.state === 'softland') {
+      hardTotal++;
+      softland = true;
+      add(`${title}失败：${what}被 HTTP 200 放行（${c.detail ?? '软着陆'}），不是官方协议实现。`, { thirdparty: 4, official: -3 });
+    } else if (c.state === 'fail') {
+      hardTotal++;
+      add(`${title}异常：${c.detail ?? '上游返回了异常状态'}。`, { thirdparty: 1 });
+    } else {
+      add(`${title}未测出：${c.detail ?? '上游暂不可用或受限'}。`);
+    }
+  }
+
+  if (param.state === 'rejected') add(`越界采样参数被严格拒收（${param.detail ?? 'HTTP 400/422'}）：符合 OpenAI 1P API 直连的透传特征。`, { official: 1 });
+  else if (param.state === 'stripped') add('越界采样参数被网关剥离后返回 HTTP 200：常见于 Codex OAuth / 推理模型适配，属于官方通道的常见行为。', { official: 1 });
+  else add(`采样参数透传未测出：${param.detail ?? '上游暂不可用或受限'}。`);
+
+  if (codexTurn) add('响应头带有 x-codex-turn-state：请求由 Codex OAuth / 官方 Codex 网关处理。', { official: 1 });
+  if (inputTokens != null && inputTokens > 1000) add(`单次请求的 input_tokens=${inputTokens}（>1000）：提示词里带有 Codex 默认注入指令，符合 Codex OAuth 通道特征。`, { official: 1 });
+  if (third) add(`响应头带有第三方平台特征（${thirdName}${third.header ? `：${third.header}` : ''}）：上游不是 OpenAI 1P 直连，不能标为官方 Key。`, thirdKind === 'azure' ? { azure: 5, official: -4 } : { thirdparty: 5, official: -4 });
+  if (serviceTier) add(`响应回显 service_tier=${serviceTier}${GPT_SERVICE_TIERS.has(serviceTier) ? '（标准档位值）' : '（非标准档位值，佐证项）'}。`, GPT_SERVICE_TIERS.has(serviceTier) ? { official: 1 } : {});
+
+  // ── 通道模式：1P API Key 还是 Codex OAuth / 官方网关 ──
+  let channelMode = 'unknown';
+  if (!softland && wire.state === 'pass' && hardPassed > 0) {
+    if (codexTurn || (inputTokens != null && inputTokens > 1000) || param.state === 'stripped') channelMode = 'official_codex';
+    else if (param.state === 'rejected' && (inputTokens == null || inputTokens <= 1000)) channelMode = 'official_api';
+  }
+
+  // ── 结论 ──
+  let key;
+  let status;
+  let confidence;
+  if (responsesUnsupported) {
+    if (third) {
+      // 即使没开放 /v1/responses，只要响应头明确带 Azure / 第三方平台特征，也优先按第三方渠道报告
+      key = thirdKind === 'azure' ? 'azure' : 'thirdparty';
+      confidence = 'high';
+      add(`判定：上游未开放 /v1/responses 原生协议，且响应头带 ${thirdName} 第三方特征：判为${thirdKind === 'azure' ? ' Azure OpenAI' : '第三方中转'}，不能声称是官方 Key。`, thirdKind === 'azure' ? { azure: 4, convert: 1 } : { thirdparty: 4, convert: 1 });
+    } else {
+      key = 'convert';
+      confidence = 'medium';
+      add('判定：协议转换 / 兼容通道（未开放 Responses 原生协议），不能声称是官方 Key。', { convert: 2 });
+    }
+    status = undefined; // 协议转换/兼容通道：不标 official / unofficial，交由 key='convert' 归类为非官 Key（warn）
+  } else if (softland) {
+    key = 'unofficial';
+    status = 'unofficial';
+    confidence = 'high';
+    add('判定：非法结构被 HTTP 200 软着陆放行，属于非官方协议实现（unofficial）。', { thirdparty: 3 });
+  } else if (hardTotal === 0) {
+    key = 'unknown';
+    status = 'unknown';
+    confidence = 'none';
+  } else if (hardPassed === 0) {
+    key = 'unofficial';
+    status = 'unofficial';
+    confidence = 'medium';
+    add('判定：Responses 核心协议校验 0 通过，属于非官方协议实现（unofficial）。', { thirdparty: 3 });
+  } else if (hardPassed < hardTotal) {
+    key = 'suspicious';
+    status = 'suspicious';
+    confidence = 'medium';
+    add(`判定：Responses 核心协议校验通过 ${hardPassed}/${hardTotal}，存在部分偏离（suspicious）。`, { thirdparty: 2 });
+  } else if (third) {
+    key = thirdKind === 'azure' ? 'azure' : 'thirdparty';
+    status = undefined; // Azure / 第三方中转是正规托管渠道：不是官 Key，但不按 unofficial 重罚，交由 key 归类（warn）
+    confidence = 'high';
+    add(`判定：协议校验全部通过，但响应带 ${thirdName} 第三方特征，不能标为官方 Key。`, thirdKind === 'azure' ? { azure: 2 } : { thirdparty: 2 });
+  } else {
+    key = 'official';
+    status = 'official';
+    confidence = channelMode === 'unknown' ? 'medium' : 'high';
+    add(
+      `判定：Responses 核心协议校验 ${hardPassed}/${hardTotal} 全部通过${channelMode === 'official_api' ? '，且越界参数被严格拒收：OpenAI 1P API Key 直连' : channelMode === 'official_codex' ? '，且带 Codex OAuth / 官方网关特征：官方通道' : '，但现有特征分不清 API Key 与 Codex OAuth'}（official）。`,
+      { official: 3 },
+    );
+  }
+  // 只有官方结论才保留 1P API / Codex OAuth 的通道模式；Azure、第三方、软着陆等一律记为未能区分。
+  if (key !== 'official') channelMode = 'unknown';
+
+  // ── 文案 ──
+  const def = GPT_CHANNELS[key];
+  let label = def.label;
+  let short = def.short;
+  let summary = def.summary;
+  if (key === 'official') {
+    if (channelMode === 'official_api') {
+      label = 'OpenAI 官方 API Key';
+      short = '官方 Key';
+      summary = 'Responses 原生协议、结构严格性与参数透传均符合 OpenAI 1P API 直连特征：上游用的是 OpenAI 官方 API Key。';
+    } else if (channelMode === 'official_codex') {
+      label = 'Codex OAuth 官方通道';
+      short = '官方通道';
+      summary = 'Responses 协议与结构严格性符合 OpenAI 官方特征，并带有 Codex OAuth / 官方 Codex 网关特征：上游是 OpenAI 官方通道。';
+    } else {
+      label = 'OpenAI 官方通道（API Key / Codex OAuth 未能区分）';
+      short = '官方通道';
+      summary = '三项核心协议校验全部通过，符合 OpenAI Responses 官方协议特征；但现有特征分不清是 1P API Key 还是 Codex OAuth 通道。';
+    }
+  } else if (key === 'thirdparty') {
+    label = `${third ? `第三方中转（${thirdName}）` : '第三方中转'}${responsesUnsupported ? '（未开放 Responses 原生协议）' : ''}`;
+    summary = responsesUnsupported
+      ? `上游未开放 /v1/responses 原生端点，且响应头带有 ${thirdName} 的第三方平台特征：上游不是 OpenAI 官方直连，不能声称是官方 Key。`
+      : `Responses 协议特征${hardPassed === hardTotal ? '齐全' : '不完整'}，但响应头带有 ${thirdName} 的第三方平台特征：上游不是 OpenAI 官方直连，不能标为官方 Key。`;
+  } else if (key === 'azure') {
+    label = `Azure OpenAI${responsesUnsupported ? '（未开放 Responses 原生协议）' : ''}`;
+    summary = responsesUnsupported ? '上游未开放 /v1/responses 原生端点，但响应头带有 Azure OpenAI 的平台特征：模型由微软 Azure 托管，不是 OpenAI 官方直连 API Key。' : '响应头带有 Azure OpenAI 的平台特征：模型由微软 Azure 托管，不是 OpenAI 官方直连 API Key。';
+  } else if (key === 'unofficial') {
+    if (softland) {
+      label = third?.kind === 'azure' ? 'Azure OpenAI（非法结构 200 软着陆）' : third ? `第三方中转（${thirdName}，非法结构 200 软着陆）` : '第三方中转（非法结构 200 软着陆，非官方协议实现）';
+      summary = '非法 input 结构 / 协议枚举请求被 HTTP 200 放行（软着陆），说明上游没有按 OpenAI 官方协议做结构校验：不是官方响应实现，不能认定为官方 Key。';
+    } else {
+      label = third?.kind === 'azure' ? 'Azure OpenAI（未通过 Responses 协议校验）' : third ? `第三方中转（${thirdName}，未通过 Responses 协议校验）` : '第三方中转（未通过 Responses 协议校验）';
+      summary = 'Responses 核心协议校验没有通过：上游返回的结构不符合 OpenAI 官方 Responses 协议，不能认定为官方 Key。';
+    }
+  } else if (key === 'suspicious') {
+    label = third?.kind === 'azure' ? 'Azure OpenAI（部分协议特征偏离）' : third ? `第三方中转（${thirdName}，部分协议特征偏离）` : '第三方中转（部分协议特征偏离）';
+    summary = `Responses 协议校验通过 ${hardPassed}/${hardTotal}，存在协议改写或非官方适配层的迹象，不能认定为官方 Key。`;
+  } else if (key === 'convert') {
+    label = '协议转换 / 兼容通道（未开放 Responses 原生协议）';
+    summary = '上游没有开放 /v1/responses 原生端点，只能判定为协议转换或兼容通道；仅凭 Chat 响应头 / ID / usage 不能声称是官方 Key。';
+  } else {
+    label = '无法判定';
+    summary = '没有拿到足够的 Responses 协议特征（上游限流、鉴权受限或网络波动），无法判定是不是 OpenAI 官方 Key。';
+  }
+
+  // ── 面板 ──
+  let officialRow;
+  if (key === 'official') {
+    officialRow =
+      channelMode === 'official_api'
+        ? { value: '是', tone: 'ok', note: 'OpenAI 官方 API Key（1P API 直连）' }
+        : channelMode === 'official_codex'
+          ? { value: '是（Codex OAuth 官方通道）', tone: 'ok', note: 'OpenAI 官方 Codex 通道' }
+          : { value: '是（官方通道）', tone: 'ok', note: '官方通道；API Key 与 Codex OAuth 未能区分' };
+  } else if (key === 'azure') officialRow = { value: '否（Azure OpenAI）', tone: 'warn', note: 'Azure 云渠道，不是 OpenAI 官方直连 Key' };
+  else if (key === 'thirdparty') officialRow = { value: '否（第三方中转）', tone: 'warn', note: '响应带第三方平台特征，未标为官方 Key' };
+  else if (key === 'unofficial') officialRow = { value: softland ? '否（200 软着陆）' : '否（非官方协议）', tone: 'warn', note: softland ? '非法结构被 200 放行，不是官方协议实现' : 'Responses 协议校验未通过' };
+  else if (key === 'suspicious') officialRow = { value: '否（疑似第三方）', tone: 'warn', note: `协议校验仅通过 ${hardPassed}/${hardTotal}` };
+  else if (key === 'convert') officialRow = { value: '否（协议转换）', tone: 'warn', note: '未开放 Responses 原生协议，无法确认官方 Key' };
+  else officialRow = { value: '不定', tone: 'muted', note: '证据不足' };
+
+  const wireVal = wire.state === 'pass' ? '是' : wire.state === 'unsupported' ? '未开放' : wire.state === 'fail' ? '否' : '不定';
+  const strictVal = softland ? '软着陆' : hardTotal ? `${hardPassed}/${hardTotal}` : '不定';
+  const paramVal = param.state === 'rejected' ? '拒收（1P）' : param.state === 'stripped' ? '被剥离（Codex/网关）' : '不定';
+  const tierVal = serviceTier || '未回显';
+  const rows = [
+    { key: 'official', label: '官方 Key', ...officialRow },
+    { key: 'wire', label: 'Responses 原生协议', value: wireVal, tone: wire.state === 'pass' ? 'ok' : wire.state === 'fail' || wire.state === 'unsupported' ? 'warn' : 'muted', note: wire.detail || (wire.state === 'unsupported' ? '上游未开放 /v1/responses 端点' : 'SSE 线协议、resp_ ID、object=response 与 usage') },
+    { key: 'strict', label: '结构校验', value: strictVal, tone: softland ? 'warn' : hardTotal && hardPassed === hardTotal ? 'ok' : hardTotal ? 'warn' : 'muted', note: softland ? '非法结构被 HTTP 200 放行' : hardTotal ? `3 项核心校验通过 ${hardPassed}/${hardTotal}` : '核心校验未测出' },
+    { key: 'param', label: '参数透传', value: paramVal, tone: param.state === 'rejected' ? 'ok' : param.state === 'stripped' ? 'warn' : 'muted', note: param.detail || 'temperature=99 / top_p=5 越界参数的处理方式' },
+    { key: 'tier', label: '服务档位', value: tierVal, tone: serviceTier ? (GPT_SERVICE_TIERS.has(serviceTier) ? 'ok' : 'muted') : 'muted', note: serviceTier ? '响应回显的 service_tier 字段' : '响应未回显 service_tier（佐证项）' },
+    { key: 'third', label: '第三方特征', value: third ? thirdName : '未发现', tone: third ? 'warn' : 'ok', note: third ? `响应头带有第三方平台特征（${third.header}）` : '未发现第三方平台特征头' },
+  ];
+
+  const checks = [
+    { name: 'responses_wire', title: 'Responses 原生协议', pass: wire.state === 'pass', skipped: !['pass', 'fail', 'unsupported'].includes(wire.state), soft: false, status: wire.status ?? null, detail: wire.detail ?? '' },
+    { name: 'input_strictness', title: '输入结构校验', pass: input.state === 'pass', skipped: input.state === 'skip', soft: false, status: input.status ?? null, detail: input.detail ?? '' },
+    { name: 'protocol_strictness', title: '协议枚举校验', pass: proto.state === 'pass', skipped: proto.state === 'skip', soft: false, status: proto.status ?? null, detail: proto.detail ?? '' },
+    { name: 'param_passthrough', title: '采样参数透传', pass: param.state === 'rejected', skipped: !['rejected', 'stripped'].includes(param.state), soft: true, status: param.status ?? null, detail: param.detail ?? '' },
+    { name: 'service_tier', title: '服务档位回显', pass: Boolean(serviceTier && GPT_SERVICE_TIERS.has(serviceTier)), skipped: !serviceTier, soft: true, status: wire.status ?? null, detail: serviceTier ? `service_tier=${serviceTier}` : '响应未回显 service_tier 字段（佐证项，不影响主判定）' },
+    { name: 'third_party_headers', title: '第三方特征头', pass: !third, skipped: false, soft: true, status: null, detail: third ? `发现 ${thirdName} 特征（${third.header}）` : '未发现第三方平台特征头' },
+  ];
+
+  return {
+    key,
+    label,
+    short,
+    tone: def.tone,
+    confidence,
+    summary,
+    products: [],
+    scores: Object.fromEntries(Object.entries(score).map(([k, v]) => [k, round1(v)])),
+    evidence,
+    rows,
+    checks,
+    status,
+    channelMode,
+    serviceTier,
+    hardPassed,
+    hardTotal,
+    softland,
+    thirdParty: third ? { name: third.name, header: third.header, kind: third.kind } : null,
+  };
+}
+
+// ── Moonshot Kimi（KVV：Kimi Vendor Verifier）─────────────────────────────────
+//
+// 对齐 MoonshotAI/Kimi-Vendor-Verifier 的独立 API 校验：参数边界、1P 不可变参数锁、
+// 128 字符工具名、未锚定正则 \\S 不截断、严格 json_schema 与非法 response_format 拒收。
+// 1P 官方与开源 / 第三方托管都可能是"合法托管"，渠道结论以 warn / info 为主，只有官 Key 给 ok。
+
+export const KIMI_CHANNELS = {
+  official: { label: 'Moonshot Kimi 官方 1P API Key', short: '官方 Key', tone: 'ok', summary: '参数边界、128 字符工具名、Schema 正则保真与严格 json_schema 全部通过，且拒绝非默认采样参数（Moonshot 1P 不可变参数锁）：上游是 Moonshot 官方 1P Key。' },
+  thirdparty: { label: '开源 / 第三方托管（Kimi 兼容实现）', short: '开源/3P', tone: 'warn', summary: 'KVV 核心校验全部通过，但放行非默认 top_p / presence_penalty：符合开源权重或第三方托管部署的口径，不是 Moonshot 1P 的不可变参数锁。这是合法的第三方托管，不代表掺水。' },
+  unofficial: { label: '非官方 Kimi 兼容实现', short: '非官方', tone: 'warn', summary: '非法参数被 HTTP 200 软着陆放行，或多项 KVV 核心校验未通过：接口实现偏离 Kimi 官方标准，不能认定为官方 1P Key。' },
+  suspicious: { label: '疑似非官方 Kimi 兼容实现', short: '疑似非官方', tone: 'warn', summary: 'KVV 核心校验有 1 项未通过，存在协议或工具调用实现偏离，无法认定为官方 1P Key。' },
+  unknown: { label: '无法判定', short: '无法判定', tone: 'muted', summary: '有效 KVV 校验样本不足，或 1P 不可变参数锁未能测出：无法判定是官方 1P 还是开源 / 第三方托管。' },
+};
+
+/**
+ * @typedef {object} KimiFacts
+ * @property {string} [modelGeneration] k3 | k2.5+ | k2 | moonshot-v1
+ * @property {{state: 'rejected'|'softland'|'lenient'|'unknown', strict?: number, answered?: number, bad200?: number, status?: number, detail?: string}} paramBounds
+ * @property {{state: 'official_1p'|'opensource_3p'|'mixed'|'unknown', status?: number, detail?: string}} immutable
+ * @property {{state: 'pass'|'fail'|'skip', status?: number, detail?: string}} toolName128
+ * @property {{state: 'pass'|'fail'|'skip', status?: number, detail?: string}} schemaPattern
+ * @property {{state: 'pass'|'fail'|'skip', status?: number, detail?: string}} responseFormat
+ */
+
+/** @param {KimiFacts} f */
+export function judgeKimi(f = {}) {
+  const pb = f.paramBounds ?? { state: 'unknown' };
+  const imm = f.immutable ?? { state: 'unknown' };
+  const t128 = f.toolName128 ?? { state: 'skip' };
+  const pat = f.schemaPattern ?? { state: 'skip' };
+  const rf = f.responseFormat ?? { state: 'skip' };
+  const gen = f.modelGeneration ?? 'k2';
+  const v1 = gen === 'moonshot-v1';
+  const evidence = [];
+  const score = { official: 0, thirdparty: 0 };
+  const add = (text, deltas = {}) => {
+    for (const [cls, delta] of Object.entries(deltas)) score[cls] = (score[cls] ?? 0) + delta;
+    evidence.push({ text, deltas: Object.entries(deltas).map(([cls, delta]) => ({ cls, label: cls === 'official' ? '官方 1P' : '开源 / 3P', delta })) });
+  };
+
+  if (pb.state === 'rejected') add(`越界参数（temperature=-0.1 / top_p=1.5 / n=0）全部被 400/422 严格拒收（${pb.detail ?? `${pb.strict ?? ''}/${pb.answered ?? ''}`}）。`, { official: 2 });
+  else if (pb.state === 'softland') add(`越界参数被 HTTP 200 放行（软着陆 ${pb.detail ?? ''}）：没有做参数边界校验。`, { thirdparty: 4, official: -3 });
+  else if (pb.state === 'lenient') add(`越界参数有 ${pb.bad200 ?? 1} 项被 HTTP 200 放行，未严格 400 拦截（${pb.detail ?? ''}）。`, { thirdparty: 1, official: -1 });
+  else add(`参数边界校验未测出：${pb.detail ?? '上游限流或超时'}。`);
+
+  if (imm.state === 'official_1p') add(`拒绝非默认 top_p=0.8 / presence_penalty=0.5（${imm.detail ?? ''}）：符合 Moonshot 1P 不可变参数锁。`, { official: 2 });
+  else if (imm.state === 'opensource_3p') add(`放行非默认 top_p=0.8 / presence_penalty=0.5（${imm.detail ?? ''}）：符合开源权重 / 第三方托管口径（Soft，不重罚）。`, { thirdparty: 2 });
+  else if (imm.state === 'mixed') add(`非默认采样参数部分被拒、部分放行（${imm.detail ?? ''}）。`, { official: 1 });
+  else add(`1P 不可变参数锁未测出：${imm.detail ?? '上游限流或超时'}。`);
+
+  if (t128.state === 'pass') add(`128 字符工具名被接受并完整回调（${t128.detail ?? ''}）。`, { official: 2 });
+  else if (t128.state === 'fail') add(`128 字符工具名未通过：${t128.detail ?? ''}。`, { thirdparty: 2, official: -1 });
+  else add(`128 字符工具名未测出：${t128.detail ?? '上游限流或超时'}。`);
+
+  if (pat.state === 'pass') add(`未锚定正则 \\S 未截断，工具参数完整保真（${pat.detail ?? ''}）。`, { official: 2 });
+  else if (pat.state === 'fail') add(`Schema 正则 / 工具参数保真失败：${pat.detail ?? ''}。`, { thirdparty: 2, official: -1 });
+  else add(`Schema 正则保真未测出：${pat.detail ?? '上游限流或超时'}。`);
+
+  if (rf.state === 'pass') add(`严格 json_schema 输出合规，且非法 response_format={type:bogus} 被拒收（${rf.detail ?? ''}）。`, { official: 2 });
+  else if (rf.state === 'fail') add(`结构化输出合约未通过：${rf.detail ?? ''}。`, { thirdparty: 2, official: -1 });
+  else add(`结构化输出合约未测出：${rf.detail ?? '上游限流或超时'}。`);
+
+  const checks = [
+    { name: 'param_bounds', title: '参数边界校验', pass: pb.state === 'rejected', skipped: pb.state === 'unknown', soft: false, status: pb.status ?? null, detail: pb.detail ?? '' },
+    { name: 'immutable_params', title: '1P 不可变参数锁', pass: imm.state === 'official_1p' || imm.state === 'mixed', skipped: imm.state === 'unknown', soft: true, status: imm.status ?? null, detail: imm.detail ?? '' },
+    { name: 'tool_name_128', title: '128 字符工具名', pass: t128.state === 'pass', skipped: t128.state === 'skip', soft: v1, status: t128.status ?? null, detail: t128.detail ?? '' },
+    { name: 'tool_schema_pattern', title: 'Schema 正则保真', pass: pat.state === 'pass', skipped: pat.state === 'skip', soft: false, status: pat.status ?? null, detail: pat.detail ?? '' },
+    { name: 'response_format', title: '结构化输出合约', pass: rf.state === 'pass', skipped: rf.state === 'skip', soft: v1 && rf.state === 'fail', status: rf.status ?? null, detail: rf.detail ?? '' },
+  ];
+
+  let hardTotal = 0;
+  let hardPassed = 0;
+  let hardFailed = 0;
+  for (const c of checks) {
+    if (c.skipped || c.soft) continue;
+    hardTotal++;
+    if (c.pass) hardPassed++;
+    else hardFailed++;
+  }
+  const softland = pb.state === 'softland';
+
+  // 与 KVV 的 verdict 口径一致：软着陆或 ≥2 项核心失败 → failed；1 项 → suspicious；全过 → verified。
+  let kvvStatus;
+  if (softland || hardFailed >= 2) kvvStatus = 'failed';
+  else if (hardFailed === 1) kvvStatus = 'suspicious';
+  else if (hardTotal >= 3 && hardFailed === 0) kvvStatus = 'verified';
+  else kvvStatus = 'unknown';
+
+  const vendorMode = imm.state === 'official_1p' || imm.state === 'mixed' ? 'official_1p' : imm.state === 'opensource_3p' ? 'opensource_3p' : 'unknown';
+
+  let key;
+  let confidence;
+  if (kvvStatus === 'verified') {
+    if (vendorMode === 'official_1p') {
+      key = 'official';
+      confidence = 'high';
+    } else if (vendorMode === 'opensource_3p') {
+      key = 'thirdparty';
+      confidence = 'high';
+    } else {
+      key = 'unknown';
+      confidence = 'low';
+    }
+  } else if (kvvStatus === 'failed') {
+    key = 'unofficial';
+    confidence = softland ? 'high' : 'medium';
+  } else if (kvvStatus === 'suspicious') {
+    key = 'suspicious';
+    confidence = 'medium';
+  } else {
+    key = 'unknown';
+    confidence = 'none';
+  }
+  // 报告 UI 的判定状态词表（official / suspicious / unofficial / unknown）：
+  // 官方 1P → official；开源/第三方合法托管（3P）不填 state，由 key='thirdparty' 归为"非官 Key"（warn）；
+  // 软着陆 / 核心校验失败 → unofficial；其余按 suspicious / unknown。
+  const status = key === 'official' ? 'official' : key === 'thirdparty' ? undefined : key === 'suspicious' ? 'suspicious' : key === 'unofficial' ? 'unofficial' : 'unknown';
+
+  const def = KIMI_CHANNELS[key];
+  let label = def.label;
+  let short = def.short;
+  let summary = def.summary;
+  if (key === 'unofficial') {
+    label = softland ? '非官方 Kimi 兼容实现（非法参数 200 软着陆）' : '非官方 Kimi 兼容实现（未通过 KVV 核心校验）';
+    summary = softland
+      ? '越界参数被 HTTP 200 放行（软着陆），没有按 Kimi 官方口径做参数边界校验：判定为非官方兼容实现，不能认定为官方 1P Key。'
+      : `KVV 核心校验仅通过 ${hardPassed}/${hardTotal}，接口实现偏离 Kimi 官方标准：不能认定为官方 1P Key。`;
+  } else if (key === 'suspicious') {
+    label = '疑似非官方 Kimi 兼容实现（部分 KVV 校验偏离）';
+    summary = `KVV 核心校验通过 ${hardPassed}/${hardTotal}，有 1 项偏离：无法认定为官方 1P Key。`;
+  } else if (key === 'unknown' && kvvStatus === 'verified') {
+    label = 'Kimi 官方协议兼容通道（1P / 开源 3P 未能区分）';
+    summary = 'KVV 核心校验全部通过，但 1P 不可变参数锁未测出：分不清是 Moonshot 官方 1P Key 还是开源 / 第三方托管。';
+  }
+
+  const officialRow =
+    key === 'official'
+      ? { value: '是', tone: 'ok', note: 'Moonshot 官方 1P API Key' }
+      : key === 'thirdparty'
+        ? { value: '否（开源 / 第三方托管）', tone: 'warn', note: 'KVV 全过，但放行非默认采样参数，符合 3P / 开源部署' }
+        : key === 'unofficial'
+          ? { value: '否', tone: 'warn', note: softland ? '非法参数 200 软着陆' : 'KVV 核心校验未通过' }
+          : key === 'suspicious'
+            ? { value: '否（疑似）', tone: 'warn', note: 'KVV 校验部分偏离' }
+            : { value: '不定', tone: 'muted', note: '证据不足或 1P 参数锁未测出' };
+  const pick = (map, state) => map[state] ?? ['不定', 'muted'];
+  const pbRow = pick({ rejected: ['严格拒收', 'ok'], softland: ['软着陆', 'warn'], lenient: ['未严格', 'warn'], unknown: ['不定', 'muted'] }, pb.state);
+  const immRow = pick({ official_1p: ['1P 锁', 'ok'], opensource_3p: ['开源 3P', 'warn'], mixed: ['部分锁', 'ok'], unknown: ['不定', 'muted'] }, imm.state);
+  const t128Row = pick({ pass: ['通过', 'ok'], fail: ['未通过', 'warn'], skip: ['不定', 'muted'] }, t128.state);
+  const patRow = pick({ pass: ['保真', 'ok'], fail: ['截断/失真', 'warn'], skip: ['不定', 'muted'] }, pat.state);
+  const rfRow = pick({ pass: ['通过', 'ok'], fail: ['未通过', 'warn'], skip: ['不定', 'muted'] }, rf.state);
+  const rows = [
+    { key: 'official', label: '官方 Key', ...officialRow },
+    { key: 'bounds', label: '参数边界', value: pbRow[0], tone: pbRow[1], note: pb.detail || 'temperature=-0.1 / top_p=1.5 / n=0 应被 400/422 拒收' },
+    { key: 'immutable', label: '1P 参数锁', value: immRow[0], tone: immRow[1], note: imm.detail || 'top_p / presence_penalty 非默认值是否被拒' },
+    { key: 'tool128', label: '128 字符工具名', value: t128Row[0], tone: t128Row[1], note: t128.detail || '128 字符工具名是否被完整回调' },
+    { key: 'pattern', label: 'Schema 正则', value: patRow[0], tone: patRow[1], note: pat.detail || '未锚定正则 \\S 是否截断参数' },
+    { key: 'format', label: '结构化输出', value: rfRow[0], tone: rfRow[1], note: rf.detail || '严格 json_schema 与非法 response_format 拒收' },
+  ];
+
+  return {
+    key,
+    label,
+    short,
+    tone: def.tone,
+    confidence,
+    summary,
+    products: [],
+    scores: { official: round1(score.official), thirdparty: round1(score.thirdparty) },
+    evidence,
+    rows,
+    checks,
+    status,
+    kvvStatus,
+    vendorMode,
+    modelGeneration: gen,
+    hardPassed,
+    hardTotal,
+    softland,
+  };
+}
+
+// ── 通用兜底（没有专项鉴定的模型）─────────────────────────────────────────────
+//
+// 只报告协议类型、响应 ID 前缀、目标域名与第三方特征头；key 固定为 'generic'，
+// 不给出"官方 Key"结论，避免把协议兼容误报成原厂鉴定。
+
+const GENERIC_PROTOCOLS = {
+  anthropic: { label: 'Anthropic Messages 原生协议通道', short: 'Anthropic', proto: 'Anthropic Messages' },
+  'openai-chat': { label: 'OpenAI 兼容通道（未做原厂鉴定）', short: 'OpenAI 兼容', proto: 'OpenAI Chat Completions' },
+  'openai-responses': { label: 'OpenAI Responses 兼容通道（未做原厂鉴定）', short: 'Responses', proto: 'OpenAI Responses' },
+  gemini: { label: 'Gemini 原生协议通道', short: 'Gemini', proto: 'Gemini' },
+  unknown: { label: '无法判定（未取得协议与响应特征）', short: '未知', proto: '未知' },
+};
+
+const OFFICIAL_HOST_RES = [
+  /(^|\.)openai\.com$/i,
+  /(^|\.)chatgpt\.com$/i,
+  /(^|\.)anthropic\.com$/i,
+  /(^|\.)googleapis\.com$/i,
+  /(^|\.)deepseek\.com$/i,
+  /(^|\.)moonshot\.cn$/i,
+  /(^|\.)aliyuncs\.com$/i,
+  /(^|\.)bigmodel\.cn$/i,
+  /(^|\.)volces\.com$/i,
+  /(^|\.)baidubce\.com$/i,
+  /(^|\.)minimaxi\.com$/i,
+  /(^|\.)mistral\.ai$/i,
+  /(^|\.)x\.ai$/i,
+];
+
+export function isOfficialHost(host) {
+  const h = String(host ?? '').trim().toLowerCase();
+  if (!h) return null;
+  return OFFICIAL_HOST_RES.some((re) => re.test(h));
+}
+
+/**
+ * @typedef {object} GenericFacts
+ * @property {string|null} [protocol]
+ * @property {string} [vendor]
+ * @property {string} [vendorLabel]
+ * @property {string} [familyLabel]
+ * @property {string} [requestedModel]
+ * @property {string|null} [returnedModel]
+ * @property {string|null} [id]
+ * @property {string[]} [headers]
+ * @property {string|null} [host]
+ * @property {{name: string, header: string, kind: string}|null} [thirdParty]
+ */
+
+/** @param {GenericFacts} f */
+export function judgeGeneric(f = {}) {
+  const base = GENERIC_PROTOCOLS[f.protocol] ?? GENERIC_PROTOCOLS.unknown;
+  const headers = uniq(f.headers ?? []);
+  const third = f.thirdParty ?? detectThirdPartyHeaders(headers);
+  const id = f.id ?? null;
+  const idInfo = idChannel(id);
+  const host = f.host || null;
+  const officialHost = isOfficialHost(host);
+  const vendorLabel = f.vendorLabel || f.vendor || '未识别厂商';
+  const family = f.familyLabel || f.requestedModel || '未知型号';
+  const label = third ? (base.label.endsWith('）') ? base.label.replace(/）$/, `，${third.name}）`) : `${base.label}（${third.name}）`) : base.label;
+  const evidence = [
+    { text: `本次走 ${base.proto} 协议；响应 ID：${idInfo.label}${f.returnedModel ? `，返回型号 ${f.returnedModel}` : ''}。`, deltas: [] },
+    { text: host ? `目标主机 ${host}：${officialHost ? '属于已知官方域名' : '不是已知官方域名，可能是中转、自建或第三方地址'}。` : '没有记录目标主机。', deltas: [] },
+    { text: `响应头${third ? `带有 ${third.name} 的第三方平台特征（${third.header}）` : '未见已知第三方平台特征'}；本项是通用兜底，只报告协议与网络层特征，未做原厂 Key 鉴定。`, deltas: [] },
+  ];
+  const rows = [
+    { key: 'official', label: '官方 Key', value: '未做原厂鉴定', tone: 'muted', note: '通用兜底不判定官方 Key；请对该模型跑专项渠道鉴定' },
+    { key: 'protocol', label: '协议类型', value: base.proto, tone: 'muted', note: '网关对当前模型采用的线协议' },
+    { key: 'family', label: '模型家族', value: vendorLabel, tone: 'muted', note: family },
+    { key: 'id', label: '响应 ID', value: id ? idInfo.label : '缺失', tone: 'muted', note: id ? String(id).slice(0, 32) : '这次没有拿到响应 ID' },
+    { key: 'third', label: '第三方特征', value: third ? third.name : '未发现', tone: third ? 'warn' : 'ok', note: third ? `响应头带有 ${third.header}` : '未发现已知第三方平台特征头' },
+    { key: 'host', label: '目标域名', value: host ? (officialHost ? '官方域名' : '非官方域名') : '未知', tone: officialHost ? 'ok' : 'muted', note: host || '没有记录目标主机' },
+  ];
+  return {
+    key: 'generic',
+    label,
+    short: base.short,
+    tone: third ? 'warn' : 'muted',
+    confidence: 'none',
+    summary: `通用渠道兜底：只根据协议（${base.proto}）、响应 ID 前缀、目标域名与第三方特征头判断通道类型，不判定是否为官方 Key。${third ? `响应头带有 ${third.name} 的第三方平台特征。` : ''}`,
+    products: [],
+    scores: { generic: 0 },
+    evidence,
+    rows,
+    checks: [],
+    status: 'unknown',
+    thirdParty: third ? { name: third.name, header: third.header, kind: third.kind } : null,
+  };
 }

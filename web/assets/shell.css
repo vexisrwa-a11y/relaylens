@@ -67,6 +67,13 @@ main [id] { scroll-snap-margin-top: 76px; scroll-margin-top: 76px; }
 .sb-feed-empty { margin: 4px 10px 10px; font-size: 12.5px; line-height: 1.6; color: var(--sb-mute); }
 
 .sb-foot { flex: none; margin-top: auto; padding: 10px 14px 12px; border-top: 1px solid var(--sb-line); }
+.sb-feedback { display: flex; align-items: center; min-height: 36px; padding: 6px 10px; border: 1px solid var(--sb-line); border-radius: var(--r); color: var(--sb-ink-2); font-size: 13px; font-weight: 500; text-decoration: none; -webkit-tap-highlight-color: transparent; }
+.sb-feedback .ico { margin-right: 9px; color: var(--sb-icon); }
+.sb-feedback .ico:last-child { margin-right: 0; margin-left: auto; opacity: 0.55; }
+.sb-feedback:hover { background: var(--sb-hover); color: var(--sb-ink); }
+.sb-feedback:hover .ico { color: var(--sb-ink); }
+.sb-retention { display: flex; align-items: center; margin: 8px 2px 9px; font-size: 11.5px; line-height: 1.4; color: var(--sb-mute); }
+.sb-retention .ico { margin-right: 6px; color: var(--sb-mute); }
 .sb-fold { display: flex; align-items: center; width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--sb-line); border-radius: var(--r); background: none; color: var(--sb-mute); font: inherit; font-size: 13px; cursor: pointer; }
 .sb-fold .ico { margin-right: 10px; transition: transform 0.2s ease; }
 .sb-fold:hover { background: var(--sb-hover); color: var(--sb-ink); }
@@ -80,10 +87,16 @@ main [id] { scroll-snap-margin-top: 76px; scroll-margin-top: 76px; }
 .top { position: -webkit-sticky; position: sticky; top: 0; z-index: 30; flex: none; display: flex; align-items: center; height: var(--top-h); padding: 0 32px; border-bottom: 1px solid var(--border); background: var(--glass); -webkit-backdrop-filter: saturate(1.4) blur(12px); backdrop-filter: saturate(1.4) blur(12px); }
 .top > * + * { margin-left: 10px; }
 .top-brand, .top .top-menu { display: none; }
-.top-title { flex: 1 1 auto; display: flex; align-items: center; min-width: 0; margin: 0; font-size: 14px; white-space: nowrap; }
+.top-title { flex: 1 1 auto; display: none; align-items: center; min-width: 0; margin: 0; font-size: 14px; white-space: nowrap; }
 .top-site { flex: none; color: var(--ink-2); }
 .top-sep { flex: none; margin: 0 9px; color: var(--axis); }
 .top-title #top-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 4px 12px; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow-sm); font-weight: 600; color: var(--ink); }
+.top-tabs { flex: none; display: flex; align-items: center; margin-left: 2px; }
+.top-tabs a { display: inline-flex; align-items: center; min-height: 34px; padding: 0 11px; border: 1px solid transparent; border-radius: var(--r); color: var(--ink-2); font-size: 13.5px; font-weight: 500; text-decoration: none; white-space: nowrap; }
+.top-tabs a + a { margin-left: 2px; }
+.top-tabs a:hover { background: var(--inset); color: var(--ink); }
+.top-tabs a[aria-current="page"] { border-color: var(--border); background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-sm); }
+.top-gh { color: var(--ink-2); text-decoration: none; }
 .icon-btn { flex: none; display: flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); color: var(--ink-2); cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .icon-btn:hover { color: var(--ink); border-color: var(--axis); }
 .top .top-cta { flex: none; min-height: 38px; padding: 7px 16px; font-size: 14px; }
@@ -147,10 +160,14 @@ main [id] { scroll-snap-margin-top: 76px; scroll-margin-top: 76px; }
 
 /* —— 页脚 —— */
 .foot { flex: none; margin-top: 32px; border-top: 1px solid var(--border); background: var(--surface); font-size: 13px; }
-.foot-in { max-width: 1240px; margin: 0 auto; padding: 40px 32px 26px; display: grid; grid-template-columns: 1.7fr 0.8fr 0.8fr 1.4fr; gap: 36px; }
+.foot-in { max-width: 1240px; margin: 0 auto; padding: 40px 32px 26px; display: grid; grid-template-columns: 1.6fr 0.7fr 0.7fr 0.85fr 1.15fr; gap: 28px; }
 .foot .foot-logo { display: flex; align-items: center; margin: 0 0 12px; font-family: var(--serif); font-size: 19px; color: var(--ink); }
 .foot .foot-logo strong { margin-left: 10px; }
 .foot-brand p { margin: 0; font-size: 13.5px; line-height: 1.75; color: var(--ink-2); }
+.foot .foot-repo { display: flex; align-items: center; margin-top: 12px; font-size: 12.5px; }
+.foot .foot-repo .ico { margin-right: 7px; color: var(--ink-3); }
+.foot .foot-repo a { font-family: var(--mono); color: var(--ink-2); text-decoration: none; }
+.foot .foot-repo a:hover { color: var(--ink); text-decoration: underline; }
 .foot-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; align-content: start; font-size: 13.5px; }
 .foot .foot-h { margin: 0 0 2px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.14em; color: var(--ink-3); }
 .foot-col a { color: var(--ink-2); text-decoration: none; }
@@ -239,6 +256,9 @@ main [id] { scroll-snap-margin-top: 76px; scroll-margin-top: 76px; }
   .os-strip:not([hidden]) { flex: none; display: flex; overflow-x: auto; padding: 7px 24px; border-bottom: 1px solid var(--border); background: var(--surface); scrollbar-width: none; }
   .os-strip::-webkit-scrollbar { display: none; }
   .os-strip .os-time { margin-left: auto; padding-left: 8px; }
+  .top-tabs { display: none; }
+  .top-title { display: none; }
+  .foot-in { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
 }
 @media (max-width: 1099px) {
   .top { padding: 0 24px; }
@@ -264,6 +284,7 @@ main [id] { scroll-snap-margin-top: 76px; scroll-margin-top: 76px; }
   .top-brand { display: flex; flex: 1 1 auto; margin-left: 6px; }
   .top-brand .brand-name { margin-left: 9px; font-size: 18px; }
   .top-title { display: none; }
+  .top-gh { display: none; }
   .top .top-cta { min-height: 34px; padding: 5px 12px; font-size: 13px; }
   .top .top-cta .ico { display: none; }
   /* 黑白配色的点缀色就是近黑色，放在深色顶栏上看不见，换成浅色按钮 */

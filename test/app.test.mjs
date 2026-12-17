@@ -156,12 +156,12 @@ describe('网站服务', () => {
 
   it('首页与专题页由服务端直出：标题、关键词、正文、结构化数据都在 HTML 里', async () => {
     const home = (await s.call('/')).text;
-    assert.match(home, /<title>星辰模型检测 - 中转站检测 · 中转站掺水检测｜多维模型检测准确率99%<\/title>/);
+    assert.match(home, /<title>星辰模型检测 - 中转站检测｜GPT\/Claude\/DeepSeek\/Kimi 渠道鉴定与官 Key 审计<\/title>/);
     assert.match(home, /<meta name="keywords" content="星辰模型检测,中转站检测,模型检测,中转站掺水检测,/);
     assert.match(home, /<meta name="description" content="[^"]{60,200}">/);
     assert.equal((home.match(/<h1[\s>]/g) ?? []).length, 1, '每个页面只有一个 h1');
-    assert.match(home.replace(/<[^>]+>/g, ''), /多维模型检测\s*准确率 99%\s*让中转站掺水 sm/);
-    for (const text of ['id="audit-form"', '中转站掺水的 8 类常见手法', '9 大维度、60 项检测', '数字指纹归因', '什么是中转站掺水？', '全站报告会公开我检测的中转站地址吗？', '检测报告可以分享和下载吗？']) assert.ok(home.includes(text), text);
+    assert.match(home.replace(/<[^>]+>/g, ''), /你的模型，\s*掺水了吗？/);
+    for (const text of ['id="audit-form"', '中转站掺水的 8 类常见手法', '9 大维度、63 项检测', '数字指纹归因', '什么是中转站掺水？', '全站报告会公开我检测的中转站地址吗？', '检测报告可以分享和下载吗？', 'GPT 渠道鉴定是怎么判断官方 Key 的？', '单问单答', '本地零信任运行', '更新日志', '开源地址', 'https://github.com/vexisrwa-a11y/relaylens']) assert.ok(home.includes(text), text);
     // 中转站排行和申请收录已经取消：页面上不再有它们的入口
     for (const gone of ['zhongzhuanzhan-paihang', '中转站排行', '申请收录', '#/apply', '#/station']) assert.ok(!home.includes(gone), `首页不应该再出现：${gone}`);
     // 演示体验已经下线：页面上不再有它的任何入口
@@ -171,8 +171,8 @@ describe('网站服务', () => {
     assert.ok(home.includes('不想公开就取消勾选'));
     const blocks = [...home.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)].map((m) => JSON.parse(m[1]));
     assert.deepEqual(blocks.map((b) => b['@type']), ['WebSite', 'WebApplication', 'FAQPage']);
-    assert.equal(blocks[2].mainEntity.length, 9);
-    // 外壳：导航只有侧边栏这一处（栏目名互不重复），没有底部标签栏；检测台是两个选项卡
+    assert.equal(blocks[2].mainEntity.length, 10);
+    // 外壳：侧边栏栏目名互不重复、没有底部标签栏；顶栏提供新建检测 / 全站报告 / 接口文档快捷入口
     const nav = home.slice(home.indexOf('<nav class="sb-nav"'), home.indexOf('</nav>', home.indexOf('<nav class="sb-nav"')));
     const labels = [...nav.matchAll(/<span class="sb-label">([^<]+)<\/span>/g)].map((m) => m[1]);
     assert.deepEqual(labels, ['工作台', '全站报告', '我的报告', '绘图对比', '验真中心', '检测指南', '模型鉴真', '掺水手法', '评分标准']);
@@ -184,10 +184,11 @@ describe('网站服务', () => {
     assert.deepEqual([...home.matchAll(/data-accent-set="([a-z]+)"/g)].map((m) => m[1]), ['orange', 'mono', 'mint', 'claude']);
     assert.deepEqual([...home.matchAll(/data-mode-set="([a-z]+)"/g)].map((m) => m[1]), ['light', 'dark', 'auto']);
     assert.ok(!home.includes('data-theme-toggle'), '旧的明暗切换按钮已经并进"外观"弹层');
-    assert.equal((home.match(/role="tab"/g) ?? []).length, 2);
-    for (const text of ['data-menu-open', 'data-sb-fold', 'data-os', 'data-draw-form', 'api/samples/draw/official-motion.svg', '绘图对比是怎么回事？']) assert.ok(home.includes(text), text);
+    assert.equal((home.match(/role="tab"/g) ?? []).length, 0, '首页不再用选项卡承载绘图对比；绘图对比只在侧边栏栏目里');
+    assert.ok(!home.includes('data-draw-form'), '首页不再嵌入绘图对比表单');
+    for (const text of ['data-menu-open', 'data-sb-fold', 'data-os', 'id="ask-panel"', 'id="local-run"', 'data-copy', 'data-top="new"', 'data-top="api"', '绘图对比是怎么回事？']) assert.ok(home.includes(text), text);
     assert.ok(!home.includes('tabbar'), '页面里不应该再有底部标签栏');
-    assert.equal((home.match(/<nav /g) ?? []).length, 3, '导航只有侧边栏一处（另外两个 nav 是页脚的链接列表）');
+    assert.equal((home.match(/<nav /g) ?? []).length, 5, '侧边栏 + 顶栏快捷入口 + 页脚三组链接');
     assert.equal((await s.call('/index.html')).text, home);
     const titles = new Set([home.match(/<title>(.*?)<\/title>/)[1]]);
     for (const slug of ['zhongzhuanzhan-jiance', 'moxing-jiance', 'zhongzhuanzhan-chanshui']) {
@@ -201,7 +202,13 @@ describe('网站服务', () => {
       titles.add(r.text.match(/<title>(.*?)<\/title>/)[1]);
       for (const b of r.text.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)) JSON.parse(b[1]);
     }
-    assert.equal(titles.size, 4, '每个页面的标题各不相同');
+    const cl = await s.call('/changelog');
+    assert.equal(cl.status, 200, '更新日志页');
+    assert.match(cl.text, /<title>更新日志与版本记录 - 星辰模型检测<\/title>/);
+    assert.ok(cl.text.includes('v0.4.0') && cl.text.includes('GPT 渠道鉴定') && cl.text.includes('https://github.com/vexisrwa-a11y/relaylens'));
+    assert.ok(!cl.text.includes('<script>'), '更新日志页不内联脚本');
+    titles.add(cl.text.match(/<title>(.*?)<\/title>/)[1]);
+    assert.equal(titles.size, 5, '每个页面的标题各不相同');
     assert.ok((await s.call('/zhongzhuanzhan-chanshui')).text.includes('伪造签名'), '掺水手法清单来自模拟中转站的角色');
     const slash = await fetch(`${s.origin}/moxing-jiance/`, { redirect: 'manual' });
     assert.deepEqual([slash.status, slash.headers.get('location')], [301, '../moxing-jiance']);
@@ -248,7 +255,7 @@ describe('网站服务', () => {
     assert.match(deep.text, /href="\.\.\/\.\.\/assets\/v[0-9a-f]{12}\/site\.css"/);
     assert.match(deep.text, /src="\.\.\/\.\.\/assets\/v[0-9a-f]{12}\/theme\.js"/);
     assert.ok(deep.text.includes('href="../../#start"') && deep.text.includes('href="../../#/docs"') && deep.text.includes('href="../../moxing-jiance"'));
-    assert.ok(!/(src|href)="(?!\.\.\/\.\.\/|#main")/.test(deep.text), '404 页里有没带前缀的地址');
+    assert.ok(!/(src|href)="(?!(?:\.\.\/\.\.\/|#main|https:\/\/))/.test(deep.text), '404 页里有没带前缀的地址');
     assert.ok(!/alert|onerror|%3Cimg/i.test(deep.text), '页面不回显访客请求的路径');
     assert.ok(!/<style|\sstyle=|\son[a-z]+=/.test(deep.text));
     // 不是浏览器导航（没有声明接受 HTML）：保持原来的 JSON
@@ -262,11 +269,11 @@ describe('网站服务', () => {
     assert.equal((await s.call('/moxing-jiance', asBrowser)).status, 200);
   });
 
-  it('元信息：60 项检测、3 个套餐、9 个维度', async () => {
+  it('元信息：63 项检测、3 个套餐、9 个维度', async () => {
     const m = (await s.call('/api/meta')).json;
-    assert.deepEqual([m.probes.length, m.suites.length, m.dimensions.length], [60, 3, 9]);
+    assert.deepEqual([m.probes.length, m.suites.length, m.dimensions.length], [63, 3, 9]);
     assert.ok(!('board' in m), '中转站排行已经取消，元信息里不再有它的参数');
-    // 绘图对比是实验项：单独列出，不混进 60 项里
+    // 绘图对比是实验项：单独列出，不混进 63 项里
     assert.deepEqual(m.labs.map((l) => [l.id, l.probes.map((p) => p.id), l.estimate.probes]), [['draw', ['draw.static', 'draw.motion'], 2]]);
     assert.ok(!m.probes.some((p) => p.group === 'draw'));
     assert.deepEqual(m.draw.metrics.map((x) => x[0]), ['detail', 'shapes', 'pathCommands', 'colors', 'gradients', 'animations']);
@@ -347,7 +354,7 @@ describe('网站服务', () => {
     const { id, token } = created.json;
     assert.match(id, /^[a-f0-9]{24}$/);
     const job = await s.finish(id);
-    assert.deepEqual([job.status, job.reportId, job.done, job.total], ['done', id, 23, 23]);
+    assert.deepEqual([job.status, job.reportId, job.done, job.total], ['done', id, 25, 25]);
     assert.ok(job.probes.every((p) => p.state === 'done' && p.summary));
 
     const got = (await s.call(`/api/reports/${id}`)).json;
@@ -737,7 +744,7 @@ describe('反向代理之后', () => {
     const topicPage = (await rawText(s.origin, '/moxing-jiance', via)).text;
     assert.ok(topicPage.includes('<link rel="canonical" href="https://www.example.com/moxing-jiance">'));
     const map = (await rawText(s.origin, '/sitemap.xml', via)).text;
-    assert.deepEqual([...map.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1]), ['https://www.example.com/', 'https://www.example.com/zhongzhuanzhan-jiance', 'https://www.example.com/moxing-jiance', 'https://www.example.com/zhongzhuanzhan-chanshui']);
+    assert.deepEqual([...map.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1]), ['https://www.example.com/', 'https://www.example.com/zhongzhuanzhan-jiance', 'https://www.example.com/moxing-jiance', 'https://www.example.com/zhongzhuanzhan-chanshui', 'https://www.example.com/changelog']);
     // 以前的排行页：相对地址转到全站报告，子路径部署也对
     const old = await new Promise((resolve, reject) => {
       const u = new URL(s.origin);

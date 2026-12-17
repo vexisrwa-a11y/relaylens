@@ -1,4 +1,4 @@
-data/
+/data/
 deploy/relay-lens.env
 node_modules/
 *.log

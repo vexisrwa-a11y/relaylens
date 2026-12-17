@@ -11,6 +11,7 @@ COPY web ./web
 COPY mock ./mock
 COPY scripts ./scripts
 COPY deploy ./deploy
+COPY docs ./docs
 COPY LICENSE THIRD_PARTY_NOTICES.md README.md ./
 
 RUN mkdir -p /app/data && chown -R relaylens:relaylens /app

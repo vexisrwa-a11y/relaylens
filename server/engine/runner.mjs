@@ -13,6 +13,7 @@ import { buildScore, applyControl } from './scoring.mjs';
 import { settleDrawVerdict } from './lab-verdict.mjs';
 import { crossProbeSignals } from './anticheat.mjs';
 import { percentile } from '../lib/answers.mjs';
+import { judgeGeneric, CONFIDENCE_LABEL } from '../lib/channel.mjs';
 
 /** 某个套餐 / 维度选择下要跑哪些探针。suite='draw' 是"绘图对比"：只跑实验项，only 可以再从中挑几项。 */
 export function selectProbes(suite = 'standard', groups = null, only = null) {
@@ -153,10 +154,40 @@ async function runProbes(ctx, defs, seedRng, config, emit) {
   return defs.map((d) => results.get(d.id)).filter(Boolean);
 }
 
-/** 渠道判定的结论提到报告顶层（列表页和排行榜直接用）。没有做这一项、或没判出来时是 null。 */
-function channelOf(probes) {
-  const c = probes.find((p) => p.channel && !['skip', 'error'].includes(p.status))?.channel;
-  return c ? { kind: c.kind, key: c.key, label: c.label, short: c.short, tone: c.tone, confidence: c.confidence, confidenceLabel: c.confidenceLabel } : null;
+const DEDICATED_CHANNEL_KINDS = new Set(['claude', 'deepseek', 'gpt', 'kimi']);
+
+/**
+ * 渠道判定的结论提到报告顶层（列表页和排行榜直接用）。
+ * 专用探针（claude / deepseek / gpt / kimi）优先，其次 generic 兜底；没有结论时返回 null，由 fallbackChannel 补位。
+ */
+export function channelOf(probes) {
+  const list = (probes ?? []).filter((p) => p.channel && !['skip', 'error'].includes(p.status));
+  const pick = list.find((p) => DEDICATED_CHANNEL_KINDS.has(p.channel.kind)) ?? list.find((p) => p.channel.kind === 'generic') ?? list[0];
+  const c = pick?.channel;
+  if (!c) return null;
+  const out = { kind: c.kind, key: c.key, label: c.label, short: c.short, tone: c.tone, confidence: c.confidence, confidenceLabel: c.confidenceLabel };
+  for (const k of ['status', 'channelMode', 'serviceTier', 'thirdParty']) if (c[k] !== undefined && c[k] !== null) out[k] = c[k];
+  return out;
+}
+
+/**
+ * 没有渠道探针给出结论时的兜底（预检失败、渠道探针未选中或全部失败）：
+ * 也只报告协议层事实，不伪造官方 Key 结论，保证报告顶层 channel 永远非空。
+ */
+export function fallbackChannel(client, family, pre = null, protocol = null) {
+  const facts = {
+    protocol: pre?.protocol ?? protocol ?? client?.protocol ?? null,
+    vendor: family?.vendor,
+    vendorLabel: family?.vendorLabel,
+    familyLabel: family?.label,
+    requestedModel: client?.model ?? null,
+    returnedModel: pre?.model ?? null,
+    id: pre?.id ?? null,
+    headers: Object.keys(pre?.headers ?? {}).map((k) => k.toLowerCase()),
+    host: client?.info?.host ?? null,
+  };
+  const v = judgeGeneric(facts);
+  return { kind: 'generic', key: v.key, label: v.label, short: v.short, tone: v.tone, confidence: v.confidence, confidenceLabel: CONFIDENCE_LABEL[v.confidence] };
 }
 
 function summarizeClient(ctx) {
@@ -257,6 +288,7 @@ export async function runAudit(config, hooks = {}) {
         status: cancelled ? 'cancelled' : 'failed',
         failure: { reason, attempts: pre.attempts },
         ...scored,
+        channel: fallbackChannel(target.client, target.family, null, null),
         comparison: null,
         probes: [],
         ...summarizeClient(target),
@@ -337,7 +369,7 @@ export async function runAudit(config, hooks = {}) {
       status: cancelled ? 'cancelled' : 'done',
       failure: null,
       ...scored,
-      channel: channelOf(probes),
+      channel: channelOf(probes) ?? fallbackChannel(target.client, target.family, target.shared.data.preflight),
       signals,
       comparison,
       probes,
