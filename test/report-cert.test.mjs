@@ -247,6 +247,43 @@ test('报告渲染：GPT official_codex 标官方通道；只有顶层 channel �
   assert.ok(!/cert-chan-tag">无法判定</.test(old), '标签已经是无法判定时不再重复一个同名徽标');
 });
 
+test('报告渲染：指纹在 99.9%+ 指向另一个型号 → 疑似掺水、假章、假标签；旧报告按同口径即时判假', () => {
+  const fp = (over = {}) => ({
+    id: 'identity.fingerprint', group: 'identity', title: '数字指纹归因', desc: '第一反应整数分布', weight: 6, severity: 'hard',
+    status: 'fail', score: 0, critical: true,
+    summary: '数字指纹以 100.0% 的置信度指向 gpt-5.6-luna，不是声称的 gpt-6.3-astra。',
+    finding: { tone: 'bad', text: '数字指纹显示实际模型是 gpt-5.6-luna（100.0%）' },
+    metrics: { fpTop: 'gpt-5.6-luna', fpTopName: 'gpt-5.6-luna', fpProb: 1, fpFamily: 'gpt', fpFamilyName: 'GPT', fpFamilyProb: 1, fpState: 'fake', claimed: 'gpt-6.3-astra', usedSamples: 3, totalSamples: 10 },
+    kv: { 声称: 'gpt-6.3-astra', 归因: 'gpt-5.6-luna（100.0%）', 家族: 'GPT（100.0%）', 有效样本: '3/10' },
+    table: { head: ['候选模型', '家族', '概率', '分布相似度'], rows: [['gpt-5.6-luna', 'GPT', '100.0%', '0.982'], ['gpt-6.2-astra', 'GPT', '0.0%', '0.71']] },
+    tables: [], requests: [], requestCount: 3, durationMs: 1200,
+    ...over,
+  });
+  const report = makeReport({
+    probes: [...makeReport().probes, fp()],
+    findings: [{ tone: 'bad', text: '数字指纹显示实际模型是 gpt-5.6-luna（100.0%）', probe: 'identity.fingerprint', critical: true }, ...makeReport().findings],
+    score: { total: 59, raw: 83, grade: 'D', coverage: 100, capped: { to: 59, from: 83, reason: '存在 1 项确凿的异常证据，总分封顶 59 分。' } },
+    verdict: { level: 'risky', label: '高风险', tone: 'bad', headline: '发现 1 项确凿的异常证据，不建议使用' },
+  });
+  const html = renderReport(report, { siteName: '星辰模型检测' });
+  assert.match(html, /data-fp-state="fake"/);
+  assert.match(html, /class="fake-seal is-fake"/);
+  assert.match(html, /data-level="fake"/);
+  assert.match(html, /疑似掺水/);
+  assert.match(html, /class="fake-pill"/);
+  assert.match(html, /gpt-5\.6-luna/);
+  assert.match(html, /<span>声称<\/span>/);
+  assert.match(html, /<span>实际<\/span>/);
+  // 旧报告：存的是 suspicious，但实际型号不同、置信度 99.95% → 页面同样即时标假（对齐 target 的 shown state）
+  const old = makeReport({
+    probes: [
+      ...makeReport().probes,
+      fp({ status: 'pass', score: 1, critical: false, metrics: { fpTop: 'gpt-6.2-astra', fpTopName: 'gpt-6.2-astra', fpProb: 0.9995, fpFamily: 'gpt', fpState: 'suspicious', claimed: 'gpt-6.3-astra' } }),
+    ],
+  });
+  assert.match(renderReport(old, { siteName: '星辰模型检测' }), /class="fake-seal is-fake"/);
+});
+
 test('离线导出：有 siteUrl 用绝对验真链接；没有 siteUrl 时省略不可点的 hash 链接', () => {
   const report = makeReport({ probes: [...makeReport().probes, channelProbe()] });
   // 有站点地址：绝对链接 + 验真行

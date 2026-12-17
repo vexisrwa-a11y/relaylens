@@ -1,7 +1,7 @@
 services:
   relaylens:
     build: .
-    image: relaylens:0.4.0
+    image: relaylens:0.4.1
     container_name: relaylens
     restart: unless-stopped
     # 只绑回环：对外由 nginx / Caddy 反代并负责 TLS

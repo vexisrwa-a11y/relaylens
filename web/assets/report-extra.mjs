@@ -154,6 +154,23 @@ export function channelOfficial(view) {
   return { official: false, tag: '无法判定', tone: 'muted', key: 'unknown' };
 }
 
+/**
+ * 渠道"不符合"的判定：哪些渠道要打"假 / 可疑 / 非官"的章。
+ *   fake        协议软着陆 / 非官方实现（GPT official 校验 unofficial、Kimi 软着陆等）
+ *   suspicious  疑似非官方实现
+ *   nonofficial 明确不是官方直连渠道（第三方中转、Azure、协议转换、IDE 逆向、开源 3P 等）
+ * 云厂商（Bedrock / Vertex）和 ccmax 订阅号池是正规渠道，不算"非官"。
+ */
+export function channelFakeState(c = {}) {
+  if (c.missing) return { fake: false, suspicious: false, nonofficial: false };
+  const key = String(c.key || '').toLowerCase();
+  const status = String(c.status || '').toLowerCase();
+  const fake = key === 'unofficial' || status === 'unofficial';
+  const suspicious = !fake && (key === 'suspicious' || status === 'suspicious');
+  const nonofficial = !fake && !suspicious && ['thirdparty', 'third_party', 'azure', 'azure_openai', 'convert', 'opensource_3p', 'opensource', 'ide'].includes(key);
+  return { fake, suspicious, nonofficial };
+}
+
 /** 一条官方协议校验的展示状态：通过 / 未通过 / 参考 / 跳过。soft 的项只作参考，不计入硬性通过数。 */
 export function checkStateOf(check) {
   if (check && check.skipped) return { tag: '跳过', tone: 'muted', icon: '–', label: '跳过' };
@@ -216,16 +233,26 @@ export function channelSection(report) {
   const rows = v.rows;
   const ev = v.evidence;
   const tone = off.tone;
+  const cf = channelFakeState(v);
+  const seal = cf.fake
+    ? html`<div class="fake-seal is-fake chan-seal" role="img" aria-label="渠道判定：假"><span>假</span></div>`
+    : cf.suspicious
+      ? html`<div class="fake-seal is-suspicious chan-seal" role="img" aria-label="渠道判定：可疑"><span>可疑</span></div>`
+      : cf.nonofficial
+        ? html`<div class="fake-seal is-nonofficial chan-seal" role="img" aria-label="渠道判定：非官方"><span>非官</span></div>`
+        : '';
 
-  return html`<section class="card chan-card tone-${tone}" id="sec-channel" data-channel="${v.missing ? 'missing' : v.kind}">
+  return html`<section class="card chan-card tone-${tone}${seal ? ' has-seal' : ''}" id="sec-channel" data-channel="${v.missing ? 'missing' : v.kind}">
 <div class="card-h"><h2>渠道判定<span class="chan-kind">${v.missing ? '未鉴定' : v.title}</span></h2><span class="card-score chan-conf tone-${confTone}">${v.missing ? '未鉴定' : confText}</span></div>
 <div class="chan tone-${tone}${v.missing ? ' chan-missing' : ''}">
+<div class="chan-headline"><div class="chan-headline-main">
 <p class="chan-label"><span class="chip-ico" aria-hidden="true">${ICON[tone] ?? '?'}</span>${v.missing ? '未鉴定 / 无法判定' : v.label}</p>
 <div class="chan-badges">
 ${v.missing || off.tag === v.label ? '' : html`<span class="chan-verdict tone-${tone}"><span class="chip-ico" aria-hidden="true">${ICON[tone] ?? '?'}</span>${off.tag}</span>`}
 ${mode && !v.missing ? html`<span class="chan-pill">通道模式 <b>${mode}</b></span>` : ''}
 ${v.serviceTier && !v.missing ? html`<span class="chan-pill">服务档位 <b>${v.serviceTier}</b></span>` : ''}
 </div>
+</div>${seal}</div>
 <p class="chan-sum">${v.summary}</p>
 </div>
 ${checks.length ? html`<div class="chan-checks">

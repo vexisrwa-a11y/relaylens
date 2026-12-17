@@ -23,7 +23,8 @@ function avgRatio(probes) {
 }
 
 /** 索引条目的格式版本。字段有变化时加一：启动时版本不对的条目会按报告文件重新生成。 */
-const SUMMARY_V = 3;
+// v4：2026-12 指纹规则复核后，旧报告可能重算总分/结论；启动时按新版本重建索引摘要。
+const SUMMARY_V = 4;
 
 /** 一次检测实际用掉的 token（输入 + 输出）；没有用量记录时为 null。 */
 function tokensOf(report) {

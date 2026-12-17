@@ -344,6 +344,19 @@ test('数字指纹的结论：排第一的就是声称的型号时算一致；"�
   assert.equal(claimedProbability('some-unknown-model', downshift, bank), 0);
 });
 
+test('数字指纹：同家族、不同型号在 99.9% 置信度下也判假；低于 99.9% 只标存疑', () => {
+  const bank = loadBank();
+  const own = bankModelOf('gpt-5.5', bank);
+  assert.ok(own, 'gpt-5.5 应在基线库里');
+  const sibling = bank.models.find((m) => m.family === own.family && m.id !== own.id && !/opus|sonnet|haiku/.test(m.id));
+  assert.ok(sibling, '需要一个同家族、同档位的其它型号');
+  const row = (m, prob) => ({ id: m.id, family: m.family, prob });
+  const hi = { results: [row(sibling, 0.9995), row(own, 0.0005)], topModel: sibling.id, topProb: 0.9995, family: own.family };
+  assert.equal(fingerprintState('gpt-5.5', hi, bank), 'fake', '99.9% 以上指向同家族另一个型号，按假处理（对齐 target 报告规则）');
+  const lo = { results: [row(sibling, 0.99), row(own, 0.01)], topModel: sibling.id, topProb: 0.99, family: own.family };
+  assert.equal(fingerprintState('gpt-5.5', lo, bank), 'suspicious', '置信度不足 99.9% 时只标存疑');
+});
+
 
 test('限流：窗口内数得准，按天算的桶过了一小时也不会被提前清掉', async (t) => {
   const { RateLimiter } = await import('../server/web/limits.mjs');

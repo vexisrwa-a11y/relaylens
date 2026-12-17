@@ -301,20 +301,27 @@ export function bankModelOf(model, bank) {
 const LINE_RE = /(opus|sonnet|haiku)/;
 
 /**
- * match      —— 归因结果与声称一致（或只是名字写法不同）
- * suspicious —— 同家族、但更像另一个型号
- * fake       —— 跨家族，或 opus / sonnet / haiku 档位对不上
+ * match      —— 归因结果与声称一致（或只是名字写法 / 日期写法不同）
+ * fake       —— 跨家族、档位对不上，或同家族但以 ≥99.9% 置信度指向另一个型号
+ * suspicious —— 有差异，但置信度还不足以判假（保留 1% 以下的余地）
  */
 export function fingerprintState(claimed, attr, bank) {
   // 排第一的就是声称的型号：一致。这一条要先看 —— 别家的几个模型各分走一点概率时，
   // "概率之和最大的家族"可能偏到别家去，但那不构成"更像别的模型"的证据。
   const own = bankModelOf(claimed, bank);
   if (own ? own.id === attr.topModel : canon(claimed) === canon(attr.topModel)) return 'match';
+  // 未写日期 / 只写系列的常见写法：与带日期的同版本基线视为一致（对齐上游 claimDiffers 的兼容口径）
+  const ca = canon(claimed);
+  const ta = canon(attr.topModel);
+  if (ca === 'deepseekv41flash' && ta.startsWith(ca)) return 'match';
   const claimedFamily = bankFamilyOf(claimed, bank);
   if (claimedFamily && attr.family && claimedFamily !== attr.family) return 'fake';
   const a = LINE_RE.exec(String(claimed).toLowerCase())?.[1];
   const b = LINE_RE.exec(String(attr.topModel ?? '').toLowerCase())?.[1];
   if (a && b && a !== b) return 'fake';
+  // 同家族、不同型号：只有指纹以 ≥99.9% 的置信度指向另一个型号时才判假；
+  // 否则保留"存疑"，避免把相邻版本或同系列别名误杀。目标站前端也是这样在 99.9% 处切分的。
+  if (typeof attr.topProb === 'number' && attr.topProb >= 0.999) return 'fake';
   return 'suspicious';
 }
 

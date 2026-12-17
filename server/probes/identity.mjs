@@ -17,6 +17,17 @@ const NATIVE_ID_CHANNELS = {
 
 export { idChannel };
 
+// 指纹采样需要模型先想再写：默认 4096 会被带推理的型号全部吃光，正文为空（DeepSeek V4.1 Flash 的典型失败）。
+// 对齐上游 chanshui 的口径：基线库内型号 / DeepSeek / Kimi / GLM / MiniMax 给 16384，其余 8192；失败时再降级到 4096 重试。
+const FP_MAX_TOKENS = 16384;
+const FP_MAX_TOKENS_UNKNOWN = 8192;
+function fingerprintMaxTokens(t, bank) {
+  if (bankModelOf(t.client.model, bank)) return FP_MAX_TOKENS;
+  if (['deepseek', 'moonshot', 'zhipu', 'minimax'].includes(t.family?.vendor)) return FP_MAX_TOKENS;
+  return FP_MAX_TOKENS_UNKNOWN;
+}
+const MAX_TOKEN_ERROR_RE = /max_tokens|max_completion_tokens|max_output_tokens|maximum[^\n]{0,40}tokens?|tokens?[^\n]{0,40}maximum/i;
+
 export const probes = [
   {
     id: 'identity.model',
@@ -120,29 +131,43 @@ export const probes = [
     id: 'identity.fingerprint',
     group: 'identity',
     title: '数字指纹归因',
-    desc: '让模型凭第一反应写出三百多个 1~355 的整数。不同模型的取数分布各不相同，把分布与 75 个模型的基线比对，就能看出实际在回答的是谁。只有在基线以 99.9% 以上的置信度指向另一个模型时才判定为替换。',
+    desc: '让模型凭第一反应写出三百多个 1~355 的整数。不同模型的取数分布各不相同，把分布与 83 个模型的基线比对，就能看出实际在回答的是谁。只有在基线以 99.9% 以上的置信度指向另一个模型时才判定为替换。',
     level: 'standard',
     weight: 6,
     severity: 'hard',
     comparable: false,
-    cost: { req: 4, tin: 1400, tout: 6400 },
+    cost: { req: 6, tin: 1600, tout: 14000 },
     async run(t) {
       const bank = loadBank();
       if (!bank) return t.skip('没有找到数字指纹基线库（server/data/fingerprint-bank.json）。');
       const claimedFamily = bankFamilyOf(t.client.model, bank);
       if (!claimedFamily) return t.skip(`基线库里没有 ${t.family.vendorLabel} 家族的数字基线，无法做指纹归因。`);
-      const maxSamples = t.config.suite === 'deep' ? 9 : 6;
-      const challenges = generateChallenges(maxSamples, t.rng);
+      // 目标：至少 3 个有效样本且结论稳定；最多请求 12（标准）/ 15（深度）次。
+      // 正常 3 个样本就停；失败（空正文 / 截断 / 拒绝）时继续补采，不再因为固定 6 次里只有 1 个有效就整项报错。
+      const maxRequests = t.config.suite === 'deep' ? 15 : 12;
+      const maxValid = t.config.suite === 'deep' ? 9 : 6;
+      const challenges = generateChallenges(maxRequests, t.rng);
       const samples = [];
       let attr = null;
       let lastFailure = null;
-      for (let i = 0; i < challenges.length; i += 3) {
+      for (let i = 0; i < challenges.length && samples.length < maxRequests; i += 3) {
         const batch = challenges.slice(i, i + 3);
+        const maxTokens = fingerprintMaxTokens(t, bank);
+        const sampleOnce = async (ch, tokens, label) =>
+          t.call(
+            { messages: userText(ch.prompt), maxTokens: tokens, stream: t.protocol !== 'anthropic' },
+            { label, oracle: { kind: 'fingerprint', count: ch.expectedCount } },
+          );
         const results = await Promise.all(
-          batch.map((ch) =>
+          batch.map(async (ch) => {
             // 采集基线时不带任何思考 / 推理强度参数，这里保持一致
-            t.call({ messages: userText(ch.prompt), maxTokens: 4096, stream: t.protocol !== 'anthropic' }, { label: `指纹采样 ${ch.id}`, oracle: { kind: 'fingerprint', count: ch.expectedCount } }),
-          ),
+            const r = await sampleOnce(ch, maxTokens, `指纹采样 ${ch.id}`);
+            if (!r.ok && maxTokens > 4096 && MAX_TOKEN_ERROR_RE.test(failureText(r))) {
+              // 个别老型号不支持 16384 / 8192 的输出上限：退回 4096 再试一次，别直接整项失败。
+              return sampleOnce(ch, 4096, `指纹采样 ${ch.id}（降级 4096）`);
+            }
+            return r;
+          }),
         );
         results.forEach((r, k) => {
           const ch = batch[k];
@@ -154,6 +179,7 @@ export const probes = [
         const good = samples.filter((s) => s.usable);
         if (good.length) attr = attribute(good.map((s) => ({ text: s.text, expectedCount: s.expectedCount })), bank);
         if (results.every((r) => !r.ok)) break; // 整批失败说明上游有问题，继续补样只是浪费请求
+        if (good.length >= maxValid) break;
         // 够不够下结论：与声称的一致（或只是相邻型号）时 90% 就停；指向别的模型时要到 99.9% 才停。
         // 后一种结论分量重，宁可多采一批：诚实的模型偶尔会在头三个样本上"长得像别人"，再采三个通常就回来了；
         // 真被换了模型的，多采一批也更容易从"存疑"变成确凿。
@@ -178,7 +204,7 @@ export const probes = [
       const good = samples.filter((s) => s.usable);
       if (good.length < 3) {
         if (!samples.some((s) => s.ok)) return t.error(`指纹采样请求全部失败：${failureText(lastFailure)}`, { table: sampleTable, transient: isTransient(lastFailure) });
-        return t.error(`有效样本只有 ${good.length} 个（至少需要 3 个），不足以归因。可能是模型拒绝了任务或输出被截断。`, { table: sampleTable });
+        return t.error(`有效样本只有 ${good.length} 个（至少需要 3 个），不足以归因。已补采 ${samples.length} 次；可能是模型拒绝了任务或输出被截断。`, { table: sampleTable });
       }
       const state = fingerprintState(t.client.model, attr, bank);
       const confirmed = attr.topProb >= 0.999 && !attr.lowConfidence;
@@ -191,7 +217,18 @@ export const probes = [
       const x = {
         table,
         tables: [{ title: '采样明细', ...sampleTable }],
-        metrics: { fpTop: attr.topModel, fpProb: Math.round(attr.topProb * 10000) / 10000, fpFamily: attr.family, fpState: state },
+        metrics: {
+          fpTop: attr.topModel,
+          fpTopName: attr.topName ?? attr.topModel,
+          fpProb: Math.round(attr.topProb * 10000) / 10000,
+          fpFamily: attr.family,
+          fpFamilyName: attr.familyName,
+          fpFamilyProb: Math.round(attr.familyProb * 10000) / 10000,
+          fpState: state,
+          claimed: t.client.model,
+          usedSamples: attr.usedOutputs,
+          totalSamples: samples.length,
+        },
         kv: { 声称: t.client.model, 归因: `${attr.topName ?? attr.topModel}（${pct(attr.topProb)}）`, 家族: `${attr.familyName}（${pct(attr.familyProb)}）`, 有效样本: `${attr.usedOutputs}/${samples.length}`, 声称型号有独立基线: own ? '是' : '否' },
       };
       if (state === 'fake' && confirmed)

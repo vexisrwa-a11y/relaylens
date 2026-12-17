@@ -1,7 +1,7 @@
 {
   "name": "relaylens",
-  "version": "0.4.0",
-  "description": "RelayLens（星辰模型检测）：LLM API 中转站检测站。九维度 63 项检测，模型真实性、计费与注入、图片与动图识别、参数透传、流式、稳定性、安全，以及 Claude / DeepSeek / GPT / Kimi 渠道鉴定与官 Key 标识；零依赖 Node.js 实现。",
+  "version": "0.4.1",
+  "description": "RelayLens（星辰模型检测）：LLM API 中转站检测站。九维度 63 项检测，模型真实性、计费与注入、图片与动图识别、参数透传、流式、稳定性、安全，以及 Claude / DeepSeek / GPT / Kimi 渠道鉴定与官 Key 标识、指纹判假与鉴定证书；零依赖 Node.js 实现。",
   "license": "MIT",
   "type": "module",
   "private": false,
